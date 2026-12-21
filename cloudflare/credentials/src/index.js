@@ -3,7 +3,7 @@
 
 import { createRemoteJWKSet } from 'jose';
 import config from '../repos.json' with { type: 'json' };
-import { handle, ISSUER } from './credentials.mjs';
+import { handle, ISSUER } from './credentials.js';
 
 // Fetched on first use and cached for the isolate's lifetime; refetched when a
 // token names a key ID it doesn't have.

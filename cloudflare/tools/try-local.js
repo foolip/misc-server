@@ -200,6 +200,6 @@ const command = process.argv[2];
 if (command === 'seed') await seed();
 else if (command === 'compare') await compare();
 else {
-  console.error('usage: node tools/try-local.mjs seed|compare');
+  console.error('usage: node tools/try-local.js seed|compare');
   process.exit(1);
 }

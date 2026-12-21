@@ -1,7 +1,7 @@
 // Cloudflare Worker entry point for the marquee hosts. See ../README.md.
 
 import config from '../config/hosts.json' with { type: 'json' };
-import { handle } from './handler.mjs';
+import { handle } from './handler.js';
 
 export default {
   async fetch(request, env, ctx) {

@@ -3,7 +3,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "whatwg-sites",
-  "main": "src/index.mjs",
+  "main": "src/index.js",
   "compatibility_date": "2026-10-01",
 
   // Production. Hosts are added here one at a time during cutover, as

@@ -3,8 +3,8 @@
 // host's commit-snapshots/ and review-drafts/ write-once (no overwrites, no
 // deletes), for every host in config/hosts.json that serves files.
 //
-//   node tools/lock-rules.mjs           # write config/lock-rules.json
-//   node tools/lock-rules.mjs --check   # exit 1 if it is out of date
+//   node tools/lock-rules.js           # write config/lock-rules.json
+//   node tools/lock-rules.js --check   # exit 1 if it is out of date
 //
 // Apply with (replaces all lock rules on the bucket):
 //   npm run lock-rules:apply

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { findLocation } from '../src/locations.mjs';
+import { findLocation } from '../src/locations.js';
 
 const host = {
   locations: [
