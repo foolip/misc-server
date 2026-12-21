@@ -15,7 +15,7 @@
     "deploy:credentials": "wrangler deploy -c credentials/wrangler.jsonc"
   },
   "devDependencies": {
-    "jose": "6.2.19",
-    "wrangler": "4.156.2"
+    "jose": "6.3.1",
+    "wrangler": "4.176.2"
   }
 }
