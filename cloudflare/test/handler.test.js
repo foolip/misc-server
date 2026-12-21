@@ -1,8 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import config from '../config/hosts.json' with { type: 'json' };
-import { handle } from '../src/handler.mjs';
-import { MemoryBucket, MemoryCache } from './helpers/memory-bucket.mjs';
+import { handle } from '../src/handler.js';
+import { MemoryBucket, MemoryCache } from './helpers/memory-bucket.js';
 
 function setup(files = {}, filesWithMtime = []) {
   const bucket = new MemoryBucket(files);

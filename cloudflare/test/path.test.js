@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { decodePath, normalizePath, extension, escapePath, BadRequest } from '../src/path.mjs';
+import { decodePath, normalizePath, extension, escapePath, BadRequest } from '../src/path.js';
 
 test('decodePath', () => {
   assert.equal(decodePath('/a%20b'), '/a b');

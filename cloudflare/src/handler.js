@@ -11,9 +11,9 @@
 //     waitUntil,       // optional ctx.waitUntil
 //   })
 
-import { BadRequest, parseTarget, escapePath, escapeHeaderValue, extension } from './path.mjs';
-import { findLocation } from './locations.mjs';
-import { collectEntries, sortEntries, sortFromQuery, renderListing, objectDate } from './listing.mjs';
+import { BadRequest, parseTarget, escapePath, escapeHeaderValue, extension } from './path.js';
+import { findLocation } from './locations.js';
+import { collectEntries, sortEntries, sortFromQuery, renderListing, objectDate } from './listing.js';
 
 export const LISTING_CACHE_SECONDS = 300;
 // How long a response is reused, per URL and Cloudflare location, before R2

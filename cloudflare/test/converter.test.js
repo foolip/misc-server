@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parse, convert, render, readInputs, ConfigError } from '../tools/nginx-to-json.mjs';
+import { parse, convert, render, readInputs, ConfigError } from '../tools/nginx-to-json.js';
 
 const real = readInputs();
 
@@ -90,7 +90,7 @@ test('cache.conf becomes expires rules', () => {
 });
 
 test('config/lock-rules.json is up to date and covers every file-serving host', async () => {
-  const { render: renderRules, lockRules } = await import('../tools/lock-rules.mjs');
+  const { render: renderRules, lockRules } = await import('../tools/lock-rules.js');
   const config = convert(real);
   const actual = fs.readFileSync(new URL('../config/lock-rules.json', import.meta.url), 'utf8');
   assert.equal(actual, renderRules(config), 'run `npm run lock-rules` in cloudflare/');

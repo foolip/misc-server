@@ -40,27 +40,27 @@ host is served by the Worker yet.
   See [Snapshot lock rules](#snapshot-lock-rules).
 - **`config/hosts.json`** describes each host: redirects, `location` blocks,
   content types, error pages and headers. It is generated from the nginx
-  config by `tools/nginx-to-json.mjs`.
+  config by `tools/nginx-to-json.js`.
 
 Files:
 
 | Path | What |
 | --- | --- |
 | `wrangler.jsonc` | Worker config: R2 binding and routes |
-| `src/index.mjs` | Worker entry point; passes the bucket and cache to the handler |
-| `src/handler.mjs` | Request handling (redirects, files, error pages, headers) |
-| `src/locations.mjs` | nginx `location` matching |
-| `src/path.mjs` | URI decoding/normalization, extensions, escaping |
-| `src/listing.mjs` | fancyindex-style directory listings |
-| `tools/nginx-to-json.mjs` | nginx → `config/hosts.json` converter |
+| `src/index.js` | Worker entry point; passes the bucket and cache to the handler |
+| `src/handler.js` | Request handling (redirects, files, error pages, headers) |
+| `src/locations.js` | nginx `location` matching |
+| `src/path.js` | URI decoding/normalization, extensions, escaping |
+| `src/listing.js` | fancyindex-style directory listings |
+| `tools/nginx-to-json.js` | nginx → `config/hosts.json` converter |
 | `config/hosts.json` | Generated config (committed) |
-| `tools/lock-rules.mjs` | `config/hosts.json` → `config/lock-rules.json` |
+| `tools/lock-rules.js` | `config/hosts.json` → `config/lock-rules.json` |
 | `config/lock-rules.json` | Generated R2 lock rules for snapshots (committed) |
-| `tools/try-local.mjs` | Seed local R2 from production and compare (see below) |
+| `tools/try-local.js` | Seed local R2 from production and compare (see below) |
 | `vendor/mime.types` | The `mime.types` marquee uses (see below) |
 | `credentials/` | The `whatwg-sites-credentials` Worker: upload credentials for deploys (see [Deploy credentials](#deploy-credentials)) |
 | `credentials/repos.json` | The repositories that may deploy, and the hostnames each may write |
-| `test/*.test.mjs` | Unit tests and the offline replay of `../test/` |
+| `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
 The handler takes the bucket and cache as arguments, so all of it runs under
 Node in tests with in-memory fakes.
@@ -183,9 +183,9 @@ ignores `listen`, `ssl_*` and `gzip*`, which Cloudflare handles.
 Cloudflare's "Always Use HTTPS" replaces it, and certbot, dhparam and fdupes
 aren't needed.
 
-**After cutover**, delete `debian/marquee/`, `tools/nginx-to-json.mjs`,
+**After cutover**, delete `debian/marquee/`, `tools/nginx-to-json.js`,
 `vendor/mime.types` and the converter tests, and edit `config/hosts.json`
-directly. Keep `tools/lock-rules.mjs` and its check, generating the rules from
+directly. Keep `tools/lock-rules.js` and its check, generating the rules from
 `hosts.json`.
 
 ### `vendor/mime.types`
@@ -220,7 +220,7 @@ dependency is `wrangler` (a dev dependency, exact version in `package.json`,
 kept current by Dependabot), needed for building, `wrangler dev` and deploying:
 run `npm ci` first.
 
-**Offline replay.** `test/replay.test.mjs` runs the production test suite
+**Offline replay.** `test/replay.test.js` runs the production test suite
 (`../test/{redirects,content-type,caching,cors,hsts,x-headers}.mjs`) against
 the Worker without a network. It defines mocha's `describe`/`specify` on top of
 `node:test` and replaces global `fetch` with a call into the Worker. The bucket
@@ -235,7 +235,7 @@ Result at the time of writing: 315 pass, 0 fail, 99 skipped (90 `http:`,
 ## Trying it locally
 
 `wrangler dev` runs the Worker in workerd with a local R2 bucket, so it can be
-tried without a Cloudflare account. `tools/try-local.mjs` fills local R2 with a
+tried without a Cloudflare account. `tools/try-local.js` fills local R2 with a
 sample of production and compares the two:
 
 ```sh
@@ -426,7 +426,7 @@ whatwg/whatwg.org does the exchange for all the deploy scripts; the job needs
 `permissions: id-token: write`.
 
 The Worker gives credentials only when all of these hold, by exact comparison
-(see `credentials/src/credentials.mjs`):
+(see `credentials/src/credentials.js`):
 
 - the token is signed by GitHub Actions' key, for the audience `whatwg-sites`,
   and is at most 15 minutes old;
@@ -441,7 +441,7 @@ The Worker gives credentials only when all of these hold, by exact comparison
 - the runner is GitHub-hosted.
 
 Every GitHub repository's jobs get tokens from the same issuer, so these checks
-are what keeps everyone else out. `test/credentials.test.mjs` tries forged and
+are what keeps everyone else out. `test/credentials.test.js` tries forged and
 hostile tokens against them. Every issued and refused request is logged (in the
 Worker's logs, with the repository and run ID).
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SignJWT, generateKeyPair, exportJWK, createLocalJWKSet } from 'jose';
 import config from '../credentials/repos.json' with { type: 'json' };
 import hosts from '../config/hosts.json' with { type: 'json' };
-import { handle, prefixesFor, Refused, ISSUER } from '../credentials/src/credentials.mjs';
+import { handle, prefixesFor, Refused, ISSUER } from '../credentials/src/credentials.js';
 
 const ENV = {
   ACCOUNT_ID: 'acct',

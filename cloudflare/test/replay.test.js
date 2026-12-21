@@ -7,7 +7,7 @@
 
 import { describe as nodeDescribe, it } from 'node:test';
 import config from '../config/hosts.json' with { type: 'json' };
-import { handle } from '../src/handler.mjs';
+import { handle } from '../src/handler.js';
 
 // Hosts that marquee doesn't serve (they are on other droplets).
 const SERVED = new Set(Object.keys(config.hosts));
