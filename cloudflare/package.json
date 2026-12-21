@@ -5,15 +5,17 @@
     "convert": "node tools/nginx-to-json.mjs && node tools/lock-rules.mjs",
     "check-config": "node tools/nginx-to-json.mjs --check && node tools/lock-rules.mjs --check",
     "test": "node --test \"test/**/*.test.mjs\"",
-    "build": "wrangler deploy --dry-run --outdir dist",
+    "build": "wrangler deploy --dry-run --outdir dist && wrangler deploy --dry-run --outdir dist-credentials -c credentials/wrangler.jsonc",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --infer-origin-from-routes=false",
     "local:seed": "node tools/try-local.mjs seed",
     "local:compare": "node tools/try-local.mjs compare",
     "lock-rules": "node tools/lock-rules.mjs",
-    "lock-rules:apply": "wrangler r2 bucket lock set whatwg-sites --file config/lock-rules.json"
+    "lock-rules:apply": "wrangler r2 bucket lock set whatwg-sites --file config/lock-rules.json",
+    "deploy:credentials": "wrangler deploy -c credentials/wrangler.jsonc"
   },
   "devDependencies": {
+    "jose": "6.2.19",
     "wrangler": "4.156.2"
   }
 }
