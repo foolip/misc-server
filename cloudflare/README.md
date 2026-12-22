@@ -59,6 +59,7 @@ Files:
 | `tools/try-local.js` | Seed local R2 from production and compare (see below) |
 | `vendor/mime.types` | The `mime.types` marquee uses (see below) |
 | `credentials/` | The `whatwg-sites-credentials` Worker: upload credentials for deploys (see [Deploy credentials](#deploy-credentials)) |
+| `tools/standards.js` | whatwg/sg's `db.json` → `credentials/standards.json`, run by wrangler when building `credentials/` |
 | `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
 The handler takes the bucket and cache as arguments, so all of it runs under
@@ -431,8 +432,8 @@ The Worker gives credentials only when all of these hold, by exact comparison
   and is at most 15 minutes old;
 - the repository's owner is `whatwg`, by name and by ID (so a future account
   with that name doesn't match);
-- the repository is `whatwg.org` or named like a standard (lowercase
-  letters, digits and single hyphens);
+- the repository is `whatwg.org`, or `<name>` where `<name>.spec.whatwg.org`
+  is a standard in whatwg/sg's `db.json`;
 - the ref is the branch `refs/heads/main`, and the event is `push`,
   `workflow_dispatch` or `repository_dispatch` (not `pull_request_target`,
   whose runs also have the ref `main`);
@@ -448,13 +449,18 @@ What is trusted is `main` itself: anything merged there can deploy, so
 protecting `main` (spec-factory's rulesets for the standards, by hand for
 whatwg.org) is what makes "deployed" mean "reviewed".
 
-The hostnames follow from the repository: `whatwg/<name>` can only write
-`<name>.spec.whatwg.org/`, so a new standard needs no configuration here or in
-GitHub. `whatwg/whatwg.org` writes `whatwg.org` and one-level `*.whatwg.org`
-hosts, and names the ones it wants in the request (its directory names, as
-R2 can't scope credentials to a wildcard), never `*.spec.whatwg.org`. Any other
-whatwg repository with a `build.yml` on `main` could get credentials for a
-`<name>.spec.whatwg.org/` that nothing serves, which is harmless.
+The hostnames follow from the repository: a standard's `whatwg/<name>` can only
+write `<name>.spec.whatwg.org/`. `whatwg/whatwg.org` writes `whatwg.org` and
+one-level `*.whatwg.org` hosts, and names the ones it wants in the request (its
+directory names, as R2 can't scope credentials to a wildcard), never
+`*.spec.whatwg.org`.
+
+The list of standards is read from whatwg/sg's `db.json` at build time:
+wrangler runs `tools/standards.js` before building this Worker, which writes
+`credentials/standards.json` (not committed). So a new standard can deploy once
+it's in `db.json` and this Worker has been deployed again
+(`npm run deploy:credentials`, or retrying the latest build in Workers Builds,
+since a change to whatwg/sg doesn't trigger one). Nothing is needed in GitHub.
 
 One-time setup, in the `whatwg` Cloudflare account:
 

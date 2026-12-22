@@ -2,7 +2,9 @@
 // can only write the hostnames of the repository the job runs in. See
 // ../../README.md ("Deploy credentials").
 //
-// A standard's repository whatwg/<name> writes <name>.spec.whatwg.org.
+// A standard's repository whatwg/<name> writes <name>.spec.whatwg.org, if
+// that is a standard in whatwg/sg's db.json when the Worker was deployed (see
+// tools/standards.js).
 // whatwg/whatwg.org writes whatwg.org and other one-level *.whatwg.org hosts,
 // which it names in the request (its directory names), as R2 can't scope
 // credentials to a wildcard.
@@ -28,12 +30,28 @@ export const SITE_REPOSITORY = 'whatwg.org';
 const STANDARD_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const SITE_HOST = /^([a-z0-9]+(-[a-z0-9]+)*\.)?whatwg\.org$/;
 const MAX_HOSTS = 20;
+export const DB_URL = 'https://raw.githubusercontent.com/whatwg/sg/main/db.json';
 
 export class Refused extends Error {}
 
+// The hostnames of the standards in whatwg/sg's db.json, like
+// "dom.spec.whatwg.org". Throws if db.json doesn't look as expected.
+export function standardHosts(db) {
+  const hosts = new Set();
+  for (const workstream of db.workstreams) {
+    for (const standard of workstream.standards) {
+      const url = new URL(standard.href);
+      if (url.protocol === 'https:' && url.hostname.endsWith('.spec.whatwg.org')) hosts.add(url.hostname);
+    }
+  }
+  if (hosts.size === 0) throw new Error('no standards in db.json');
+  return hosts;
+}
+
 // Returns the key prefixes the token's job may write, or throws Refused.
-// `hosts` is what the request asked for, if anything.
-export function prefixesFor(claims, hosts) {
+// `hosts` is what the request asked for, if anything; `standards` is the
+// standards' hostnames, from standardHosts().
+export function prefixesFor(claims, hosts, standards) {
   if (claims.repository_owner !== OWNER || claims.repository_owner_id !== OWNER_ID) {
     throw new Refused(`${claims.repository} isn't a ${OWNER} repository`);
   }
@@ -56,6 +74,9 @@ export function prefixesFor(claims, hosts) {
   }
   if (name !== SITE_REPOSITORY) {
     const host = `${name}.spec.whatwg.org`;
+    if (!standards.has(host)) {
+      throw new Refused(`${host} isn't a standard in whatwg/sg's db.json`);
+    }
     if (hosts !== undefined && !(hosts.length === 1 && hosts[0] === host)) {
       throw new Refused(`${claims.repository} can only write ${host}`);
     }
@@ -98,7 +119,7 @@ function json(status, body) {
   });
 }
 
-// deps: { jwks, fetch, log }
+// deps: { jwks, standards, fetch, log }
 // env: { ACCOUNT_ID, API_TOKEN, PARENT_ACCESS_KEY_ID, BUCKET, AUDIENCE, TTL_SECONDS }
 export async function handle(request, env, deps) {
   if (request.method !== 'POST') {
@@ -131,7 +152,7 @@ export async function handle(request, env, deps) {
 
   let prefixes;
   try {
-    prefixes = prefixesFor(claims, await requestedHosts(request));
+    prefixes = prefixesFor(claims, await requestedHosts(request), deps.standards);
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
     deps.log({ refused: e.message, repository: claims.repository, run_id: claims.run_id, workflow_ref: claims.workflow_ref });
