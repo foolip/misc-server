@@ -474,6 +474,11 @@ One-time setup, in the `whatwg` Cloudflare account:
    It is served at `https://whatwg-sites-credentials.whatwg.workers.dev/`,
    which `r2-credentials.sh` points to.
 
+Only `main` may deploy this Worker. A version built from any other branch would
+run with the real secrets, so if deploys go through Workers Builds, turn off
+non-production branch builds. Both Workers also have `preview_urls: false`, so
+a version that was uploaded but not deployed isn't reachable.
+
 To be verified on the real account: that `aws s3 sync` and `aws s3 ls` work
 with prefix-scoped credentials (they list the bucket with a prefix), and that
 credentials scoped to `whatwg.org/` can't write `dom.spec.whatwg.org/`.

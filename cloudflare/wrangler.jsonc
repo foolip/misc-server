@@ -11,6 +11,7 @@
   //   { "pattern": "dom.spec.whatwg.org", "custom_domain": true }
   // See README.md. Removing an entry and deploying is the rollback.
   "workers_dev": false,
+  "preview_urls": false,
   "routes": [],
   "r2_buckets": [
     { "binding": "BUCKET", "bucket_name": "whatwg-sites" }
