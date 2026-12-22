@@ -59,7 +59,6 @@ Files:
 | `tools/try-local.js` | Seed local R2 from production and compare (see below) |
 | `vendor/mime.types` | The `mime.types` marquee uses (see below) |
 | `credentials/` | The `whatwg-sites-credentials` Worker: upload credentials for deploys (see [Deploy credentials](#deploy-credentials)) |
-| `credentials/repos.json` | The repositories that may deploy, and the hostnames each may write |
 | `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
 The handler takes the bucket and cache as arguments, so all of it runs under
@@ -396,7 +395,7 @@ it has it, failing to get credentials fails the deploy. So:
    spec-factory, and regenerate the standards.
 
 Repositories that deploy to marquee today (from a code search for
-`MARQUEE_DEPLOY_KEY` in whatwg), all in `credentials/repos.json`:
+`MARQUEE_DEPLOY_KEY` in whatwg):
 
 ```
 whatwg/whatwg.org whatwg/html
@@ -432,8 +431,8 @@ The Worker gives credentials only when all of these hold, by exact comparison
   and is at most 15 minutes old;
 - the repository's owner is `whatwg`, by name and by ID (so a future account
   with that name doesn't match);
-- the repository is in [`credentials/repos.json`](credentials/repos.json),
-  which lists the key prefixes it may write;
+- the repository is `whatwg.org` or named like a standard (lowercase
+  letters, digits and single hyphens);
 - the ref is the branch `refs/heads/main`, and the event is `push`,
   `workflow_dispatch` or `repository_dispatch` (not `pull_request_target`,
   whose runs also have the ref `main`);
@@ -449,8 +448,13 @@ What is trusted is `main` itself: anything merged there can deploy, so
 protecting `main` (spec-factory's rulesets for the standards, by hand for
 whatwg.org) is what makes "deployed" mean "reviewed".
 
-A new standard needs a line in `repos.json` and `npm run deploy:credentials`;
-nothing in GitHub.
+The hostnames follow from the repository: `whatwg/<name>` can only write
+`<name>.spec.whatwg.org/`, so a new standard needs no configuration here or in
+GitHub. `whatwg/whatwg.org` writes `whatwg.org` and one-level `*.whatwg.org`
+hosts, and names the ones it wants in the request (its directory names, as
+R2 can't scope credentials to a wildcard), never `*.spec.whatwg.org`. Any other
+whatwg repository with a `build.yml` on `main` could get credentials for a
+`<name>.spec.whatwg.org/` that nothing serves, which is harmless.
 
 One-time setup, in the `whatwg` Cloudflare account:
 

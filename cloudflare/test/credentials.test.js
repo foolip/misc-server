@@ -1,9 +1,7 @@
 import { test, describe, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { SignJWT, generateKeyPair, exportJWK, createLocalJWKSet } from 'jose';
-import config from '../credentials/repos.json' with { type: 'json' };
-import hosts from '../config/hosts.json' with { type: 'json' };
-import { handle, prefixesFor, Refused, ISSUER } from '../credentials/src/credentials.js';
+import { handle, prefixesFor, ISSUER } from '../credentials/src/credentials.js';
 
 const ENV = {
   ACCOUNT_ID: 'acct',
@@ -55,7 +53,6 @@ function setup(apiResponse = { success: true, result: { accessKeyId: 'AK', secre
   const calls = [];
   const logs = [];
   const deps = {
-    repositories: config.repositories,
     jwks,
     fetch: async (url, init) => {
       calls.push({ url, init, body: JSON.parse(init.body) });
@@ -99,12 +96,27 @@ describe('issues credentials', () => {
     assert.ok(!JSON.stringify(logs).includes('SK'), 'secrets are not logged');
   });
 
-  test('whatwg.org gets its hosts, but not the standards\'', async () => {
-    const { request } = setup();
-    const body = await (await request(await sign(claims({ repository: 'whatwg/whatwg.org' })))).json();
-    assert.ok(body.prefixes.includes('whatwg.org/'));
-    assert.ok(body.prefixes.includes('resources.whatwg.org/'));
-    assert.ok(!body.prefixes.some(p => p.endsWith('.spec.whatwg.org/')));
+  test('a standard may also name its host', async () => {
+    const { calls, request } = setup();
+    const response = await request(await sign(claims()), { body: '{"hosts": ["fullscreen.spec.whatwg.org"]}' });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls[0].body.prefixes, ['fullscreen.spec.whatwg.org/']);
+  });
+
+  test('a new standard needs no configuration', async () => {
+    const { calls, request } = setup();
+    assert.equal((await request(await sign(claims({ repository: 'whatwg/new-thing' })))).status, 200);
+    assert.deepEqual(calls[0].body.prefixes, ['new-thing.spec.whatwg.org/']);
+  });
+
+  test('whatwg.org gets the hosts it names (its directories)', async () => {
+    const { calls, request } = setup();
+    const hosts = ['whatwg.org', 'forums.whatwg.org', 'idea.whatwg.org', 'images.whatwg.org', 'lists.whatwg.org',
+                   'n.whatwg.org', 'resources.whatwg.org', 'spec.whatwg.org'];
+    const response = await request(await sign(claims({ repository: 'whatwg/whatwg.org' })),
+                                   { body: JSON.stringify({ hosts }) });
+    assert.equal(response.status, 200);
+    assert.deepEqual(calls[0].body.prefixes, hosts.map(h => `${h}/`));
   });
 
   for (const event of ['workflow_dispatch', 'repository_dispatch']) {
@@ -120,8 +132,9 @@ describe('refuses', () => {
     'another owner': { repository: 'evil/fullscreen', repository_owner: 'evil', repository_owner_id: '666' },
     'a renamed or recreated "whatwg" account': { repository_owner_id: '666' },
     'an owner ID as a number': { repository_owner_id: 2226336 },
-    'a whatwg repository not in repos.json': { repository: 'whatwg/sg' },
-    'a repository named like an object property': { repository: 'whatwg/__proto__' },
+    'a repository name with a dot (not a standard)': { repository: 'whatwg/participate.whatwg.org' },
+    'a repository name with an underscore': { repository: 'whatwg/__proto__' },
+    'a repository name with uppercase': { repository: 'whatwg/DOM' },
     'a repository named like another one\'s prefix': { repository: 'whatwg/fullscreen.spec.whatwg.org' },
     'a nested name': { repository: 'whatwg/fullscreen/x' },
     'a missing repository': { repository: undefined },
@@ -144,6 +157,37 @@ describe('refuses', () => {
       assert.equal(calls.length, 0);
       assert.equal(logs.length, 1);
       assert.ok(logs[0].refused);
+    });
+  }
+
+  const badHosts = {
+    'a standard naming another standard': ['whatwg/fullscreen', { hosts: ['dom.spec.whatwg.org'] }],
+    'a standard naming its host and another': ['whatwg/fullscreen', { hosts: ['fullscreen.spec.whatwg.org', 'whatwg.org'] }],
+    'a standard naming no hosts': ['whatwg/fullscreen', { hosts: [] }],
+    'whatwg.org naming nothing': ['whatwg/whatwg.org', undefined],
+    'whatwg.org naming no hosts': ['whatwg/whatwg.org', { hosts: [] }],
+    'whatwg.org naming a standard': ['whatwg/whatwg.org', { hosts: ['whatwg.org', 'dom.spec.whatwg.org'] }],
+    'whatwg.org naming two levels down': ['whatwg/whatwg.org', { hosts: ['books.idea.whatwg.org'] }],
+    'whatwg.org naming another domain': ['whatwg/whatwg.org', { hosts: ['whatwg.org.evil.example'] }],
+    'whatwg.org naming a lookalike': ['whatwg/whatwg.org', { hosts: ['evilwhatwg.org'] }],
+    'whatwg.org naming a path': ['whatwg/whatwg.org', { hosts: ['whatwg.org/x'] }],
+    'whatwg.org naming with a slash': ['whatwg/whatwg.org', { hosts: ['whatwg.org/'] }],
+    'whatwg.org naming an empty host': ['whatwg/whatwg.org', { hosts: [''] }],
+    'whatwg.org naming uppercase': ['whatwg/whatwg.org', { hosts: ['WHATWG.org'] }],
+    'whatwg.org naming a host twice': ['whatwg/whatwg.org', { hosts: ['whatwg.org', 'whatwg.org'] }],
+    'whatwg.org naming a non-string': ['whatwg/whatwg.org', { hosts: [1] }],
+    'whatwg.org naming too many hosts': ['whatwg/whatwg.org', { hosts: Array.from({ length: 21 }, (_, i) => `h${i}.whatwg.org`) }],
+    'a body that isn\'t JSON': ['whatwg/whatwg.org', 'whatwg.org'],
+    'a body with other keys': ['whatwg/whatwg.org', { hosts: ['whatwg.org'], prefixes: [''] }],
+    'a body that is an array': ['whatwg/whatwg.org', ['whatwg.org']],
+  };
+  for (const [name, [repository, body]] of Object.entries(badHosts)) {
+    test(name, async () => {
+      const { calls, request } = setup();
+      const init = body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) };
+      const response = await request(await sign(claims({ repository })), init);
+      assert.equal(response.status, 403);
+      assert.equal(calls.length, 0);
     });
   }
 
@@ -209,42 +253,16 @@ describe('failures', () => {
   test('a missing secret gives 500, without calling the API', async () => {
     const { calls } = setup();
     const response = await handle(new Request('https://x/', { method: 'POST' }), { ...ENV, API_TOKEN: '' },
-      { repositories: config.repositories, jwks, fetch: async () => assert.fail(), log: () => {} });
+      { jwks, fetch: async () => assert.fail(), log: () => {} });
     assert.equal(response.status, 500);
     assert.equal(calls.length, 0);
   });
-
-  test('bad prefixes in repos.json are an error, not a scope', () => {
-    for (const prefixes of [[], [''], ['*'], ['whatwg.org'], ['/'], 'whatwg.org/', ['a.whatwg.org/../']]) {
-      assert.throws(() => prefixesFor(claims(), { fullscreen: prefixes }), e => !(e instanceof Refused));
-    }
-  });
 });
 
-describe('repos.json', () => {
-  test('every prefix is a hostname followed by /', () => {
-    for (const [repo, prefixes] of Object.entries(config.repositories)) {
-      assert.ok(prefixes.length > 0, repo);
-      for (const p of prefixes) assert.match(p, /^([a-z0-9-]+\.)+[a-z]+\/$/, repo);
+describe('prefixesFor', () => {
+  test('only gives prefixes ending in a hostname and /', () => {
+    for (const [repository, hosts] of [['whatwg/dom', undefined], ['whatwg/whatwg.org', ['whatwg.org', 'n.whatwg.org']]]) {
+      for (const p of prefixesFor(claims({ repository }), hosts)) assert.match(p, /^([a-z0-9-]+\.)+[a-z]+\/$/);
     }
-  });
-
-  test('no prefix is given to two repositories', () => {
-    const seen = new Map();
-    for (const [repo, prefixes] of Object.entries(config.repositories)) {
-      for (const p of prefixes) {
-        assert.ok(!seen.has(p), `${p} in ${repo} and ${seen.get(p)}`);
-        seen.set(p, repo);
-      }
-    }
-  });
-
-  test('the Worker serves every prefix that is already configured', () => {
-    // Hosts not served yet (hid, serial, ...) are allowed, but a typo in a
-    // served one would show up as a host that isn't in hosts.json.
-    const served = new Set(Object.keys(hosts.hosts));
-    const unserved = Object.values(config.repositories).flat().map(p => p.slice(0, -1)).filter(h => !served.has(h));
-    assert.deepEqual(unserved.sort(), ['bluetooth.spec.whatwg.org', 'hid.spec.whatwg.org', 'serial.spec.whatwg.org',
-                                        'usb.spec.whatwg.org']);
   });
 });

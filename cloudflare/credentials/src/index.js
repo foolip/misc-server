@@ -2,7 +2,6 @@
 // ("Deploy credentials").
 
 import { createRemoteJWKSet } from 'jose';
-import config from '../repos.json' with { type: 'json' };
 import { handle, ISSUER } from './credentials.js';
 
 // Fetched on first use and cached for the isolate's lifetime; refetched when a
@@ -12,7 +11,6 @@ const jwks = createRemoteJWKSet(new URL(`${ISSUER}/.well-known/jwks`));
 export default {
   async fetch(request, env) {
     return handle(request, env, {
-      repositories: config.repositories,
       jwks,
       fetch: (...args) => fetch(...args),
       log: entry => console.log(JSON.stringify(entry)),

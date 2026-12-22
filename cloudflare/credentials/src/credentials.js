@@ -1,6 +1,11 @@
 // Exchanges a GitHub Actions OIDC token for short-lived R2 credentials that
-// can only write the key prefixes of the repository the job runs in. See
+// can only write the hostnames of the repository the job runs in. See
 // ../../README.md ("Deploy credentials").
+//
+// A standard's repository whatwg/<name> writes <name>.spec.whatwg.org.
+// whatwg/whatwg.org writes whatwg.org and other one-level *.whatwg.org hosts,
+// which it names in the request (its directory names), as R2 can't scope
+// credentials to a wildcard.
 //
 // Every GitHub repository's jobs get tokens signed by the same issuer, so the
 // claim checks below are all that keeps anyone else out. They are exact
@@ -19,18 +24,22 @@ export const WORKFLOW = '.github/workflows/build.yml';
 // are triggered by pull requests.
 export const EVENTS = ['push', 'workflow_dispatch', 'repository_dispatch'];
 export const PERMISSION = 'object-read-write';
-const PREFIX = /^([a-z0-9-]+\.)+[a-z]+\/$/;
+export const SITE_REPOSITORY = 'whatwg.org';
+const STANDARD_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const SITE_HOST = /^([a-z0-9]+(-[a-z0-9]+)*\.)?whatwg\.org$/;
+const MAX_HOSTS = 20;
 
 export class Refused extends Error {}
 
 // Returns the key prefixes the token's job may write, or throws Refused.
-export function prefixesFor(claims, repositories) {
+// `hosts` is what the request asked for, if anything.
+export function prefixesFor(claims, hosts) {
   if (claims.repository_owner !== OWNER || claims.repository_owner_id !== OWNER_ID) {
     throw new Refused(`${claims.repository} isn't a ${OWNER} repository`);
   }
   const name = typeof claims.repository === 'string' && claims.repository.startsWith(`${OWNER}/`)
     ? claims.repository.slice(OWNER.length + 1) : null;
-  if (name === null || !Object.hasOwn(repositories, name)) {
+  if (name === null || (name !== SITE_REPOSITORY && !STANDARD_NAME.test(name))) {
     throw new Refused(`${claims.repository} doesn't deploy to whatwg-sites`);
   }
   if (claims.ref !== BRANCH || claims.ref_type !== 'branch') {
@@ -45,12 +54,41 @@ export function prefixesFor(claims, repositories) {
   if (claims.runner_environment !== 'github-hosted') {
     throw new Refused('only GitHub-hosted runners deploy');
   }
-  const prefixes = repositories[name];
-  if (!Array.isArray(prefixes) || prefixes.length === 0 ||
-      !prefixes.every(p => typeof p === 'string' && PREFIX.test(p))) {
-    throw new Error(`bad prefixes for ${name} in repos.json`);
+  if (name !== SITE_REPOSITORY) {
+    const host = `${name}.spec.whatwg.org`;
+    if (hosts !== undefined && !(hosts.length === 1 && hosts[0] === host)) {
+      throw new Refused(`${claims.repository} can only write ${host}`);
+    }
+    return [`${host}/`];
   }
-  return prefixes;
+  if (!Array.isArray(hosts) || hosts.length === 0 || hosts.length > MAX_HOSTS ||
+      new Set(hosts).size !== hosts.length) {
+    throw new Refused(`${claims.repository} must name 1 to ${MAX_HOSTS} distinct hosts`);
+  }
+  for (const host of hosts) {
+    if (typeof host !== 'string' || !SITE_HOST.test(host)) {
+      throw new Refused(`${claims.repository} can't write ${host}`);
+    }
+  }
+  return hosts.map(host => `${host}/`);
+}
+
+// The optional JSON body: {"hosts": ["whatwg.org", ...]}. Returns undefined
+// for an empty body, or throws Refused.
+async function requestedHosts(request) {
+  const text = await request.text();
+  if (text.trim() === '') return undefined;
+  let body;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    throw new Refused('the body isn\'t JSON');
+  }
+  if (body === null || typeof body !== 'object' || Array.isArray(body) ||
+      Object.keys(body).some(k => k !== 'hosts') || !Array.isArray(body.hosts)) {
+    throw new Refused('the body must be {"hosts": [...]}');
+  }
+  return body.hosts;
 }
 
 function json(status, body) {
@@ -60,7 +98,7 @@ function json(status, body) {
   });
 }
 
-// deps: { repositories, jwks, fetch, log }
+// deps: { jwks, fetch, log }
 // env: { ACCOUNT_ID, API_TOKEN, PARENT_ACCESS_KEY_ID, BUCKET, AUDIENCE, TTL_SECONDS }
 export async function handle(request, env, deps) {
   if (request.method !== 'POST') {
@@ -93,7 +131,7 @@ export async function handle(request, env, deps) {
 
   let prefixes;
   try {
-    prefixes = prefixesFor(claims, deps.repositories);
+    prefixes = prefixesFor(claims, await requestedHosts(request));
   } catch (e) {
     if (!(e instanceof Refused)) throw e;
     deps.log({ refused: e.message, repository: claims.repository, run_id: claims.run_id, workflow_ref: claims.workflow_ref });
