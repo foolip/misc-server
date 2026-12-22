@@ -58,7 +58,7 @@ Files:
 | `config/lock-rules.json` | Generated R2 lock rules for snapshots (committed) |
 | `tools/try-local.js` | Seed local R2 from production and compare (see below) |
 | `vendor/mime.types` | The `mime.types` marquee uses (see below) |
-| `credentials/` | The `whatwg-sites-credentials` Worker: upload credentials for deploys (see [Deploy credentials](#deploy-credentials)) |
+| `credentials/` | The `sts` Worker (security token service): upload credentials for deploys (see [Deploy credentials](#deploy-credentials)) |
 | `tools/standards.js` | whatwg/sg's `db.json` → `credentials/standards.json`, run by wrangler when building `credentials/` |
 | `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
@@ -277,7 +277,7 @@ One-time setup (phase 2/4):
 ```sh
 npm ci   # once, installs wrangler
 npm run deploy               # whatwg-sites, serving the sites
-npm run deploy:credentials   # whatwg-sites-credentials, see Deploy credentials
+npm run deploy:credentials   # sts, see Deploy credentials
 ```
 
 The production Worker has `workers_dev: false` and starts with **no routes**,
@@ -390,7 +390,7 @@ it has it, failing to get credentials fails the deploy. So:
 1. Protect `main` with rulesets: spec-factory's
    `factory.py --update-settings --all` for the standards; by hand for
    whatwg.org.
-2. Deploy `whatwg-sites-credentials`, see [Deploy credentials](#deploy-credentials).
+2. Deploy `sts`, see [Deploy credentials](#deploy-credentials).
 3. Merge whatwg.org (it deploys `r2-credentials.sh` and the shared `deploy.sh`
    to resources.whatwg.org, which the others download), then html and
    spec-factory, and regenerate the standards.
@@ -419,7 +419,7 @@ lock rules included).
 No upload secrets are stored in GitHub. A job that deploys gets an OIDC token
 from GitHub Actions (a JWT, signed by GitHub, saying which repository, branch,
 event and workflow file the job runs), and exchanges it with a second Worker,
-`whatwg-sites-credentials` in [`credentials/`](credentials/), for R2
+`sts` (a security token service) in [`credentials/`](credentials/), for R2
 credentials that expire after 15 minutes and can only write that repository's
 hostnames in the bucket. `resources.whatwg.org/build/r2-credentials.sh` in
 whatwg/whatwg.org does the exchange for all the deploy scripts; the job needs
@@ -481,8 +481,12 @@ One-time setup, in the `whatwg` Cloudflare account:
    npm run deploy:credentials
    ```
 
-   It is served at `https://whatwg-sites-credentials.whatwg.workers.dev/`,
-   which `r2-credentials.sh` points to.
+   It is served at `https://sts.whatwg.workers.dev/`, which
+   `r2-credentials.sh` points to. Once the whatwg.org zone is on Cloudflare
+   (phase 4), it moves to `https://sts.whatwg.org/`: add that as a Custom
+   Domain in `credentials/wrangler.jsonc`, change `R2_CREDENTIALS_URL` in
+   `r2-credentials.sh` (every deploy downloads it, so that's the only client
+   change), then turn off `workers_dev`.
 
 Only `main` may deploy this Worker. A version built from any other branch would
 run with the real secrets, so if deploys go through Workers Builds, turn off
@@ -583,7 +587,8 @@ Intentional or unavoidable differences:
   rclone should treat symlinks and hard links on marquee.
 - **Phase 3:** deploys write to both marquee and R2.
 - **Phase 4:** move the whatwg.org DNS zone from DigitalOcean to Cloudflare
-  with DNS-only records.
+  with DNS-only records. Then move `sts` from `sts.whatwg.workers.dev` to
+  `sts.whatwg.org` (see [Deploy credentials](#deploy-credentials)).
 - **Phase 5:** cut over one host at a time, html.spec last.
 - **Phase 6:** decommission marquee.
 

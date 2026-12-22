@@ -1,5 +1,5 @@
 // Writes credentials/standards.json: the hostnames of the standards in
-// whatwg/sg's db.json, which the whatwg-sites-credentials Worker lets deploy.
+// whatwg/sg's db.json, which the sts Worker lets deploy.
 // wrangler runs this before building that Worker (credentials/wrangler.jsonc),
 // so a new standard can deploy once it's in db.json and the Worker has been
 // deployed again.

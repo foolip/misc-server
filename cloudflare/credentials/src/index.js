@@ -1,4 +1,4 @@
-// Entry point of the whatwg-sites-credentials Worker. See ../../README.md
+// Entry point of the sts Worker (security token service). See ../../README.md
 // ("Deploy credentials").
 
 import { createRemoteJWKSet } from 'jose';
