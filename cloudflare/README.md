@@ -574,3 +574,13 @@ Intentional or unavoidable differences:
   (probably not, so locks can only be tested on the real account).
 - Whether Debian bullseye's `mime.types` is identical to the vendored one
   (see above).
+- Backups (deferred). R2 has no object versioning or replication, so an
+  overwritten or deleted object is gone, and lock rules only protect
+  snapshots. The plan: a copy outside Cloudflare, so that losing the account
+  doesn't lose the sites, in object storage that enforces versioning and a
+  retention lock itself (e.g. AWS S3 with Object Lock), so that the copying job
+  can only add versions. A scheduled GitHub Actions workflow runs
+  `rclone sync` from R2; with AWS S3 or Google Cloud Storage it can write using
+  GitHub OIDC, with no stored secret, and reading needs little protection
+  (everything in the bucket is published). A lifecycle rule expires old
+  versions after e.g. 90 days. Sizing waits for the phase 0 inventory.
