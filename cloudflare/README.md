@@ -453,7 +453,8 @@ jobs:
 ```
 
 Only a job in the `production` environment, from `build.yml` on `main` of a
-standard in whatwg/sg's `db.json` or of whatwg/whatwg.org, gets credentials.
+standard (a repository whose `standard` custom property is true, which only
+organization owners can set) or of whatwg/whatwg.org, gets credentials.
 The environment allows only `main` and requires a reviewer's approval for
 each deploy; spec-factory's `factory.py --update-settings` sets it up for the
 standards (with their editors as reviewers), and whatwg.org's is set up by
