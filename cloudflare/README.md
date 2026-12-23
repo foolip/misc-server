@@ -409,7 +409,8 @@ refuses or can't be reached, so:
 1. Create the bucket and apply the lock rules (phase 2).
 2. In GitHub: rulesets protecting `main` and the `production` environment
    (spec-factory's `factory.py --update-settings --all` for the standards; by
-   hand for whatwg.org: selected branch `main`, required reviewers), and the
+   hand for whatwg.org: selected branch `main`, required reviewers, and "Allow
+   administrators to bypass configured protection rules" off), and the
    `standard` custom property (only editable by organization actors, included
    in OIDC tokens, set on each standard).
 3. whatwg/deploy exists, with `main` protected and few people with write
