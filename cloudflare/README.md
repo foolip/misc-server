@@ -58,8 +58,6 @@ Files:
 | `config/lock-rules.json` | Generated R2 lock rules for snapshots (committed) |
 | `tools/try-local.js` | Seed local R2 from production and compare (see below) |
 | `vendor/mime.types` | The `mime.types` marquee uses (see below) |
-| `credentials/` | The `sts` Worker (security token service): upload credentials for deploys (see [Deploy credentials](#deploy-credentials)) |
-| `tools/standards.js` | whatwg/sg's `db.json` → `credentials/standards.json`, run by wrangler when building `credentials/` |
 | `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
 The handler takes the bucket and cache as arguments, so all of it runs under
@@ -272,12 +270,12 @@ One-time setup (phase 2/4):
    HTTPS** (the `http:` → `https:` 301s, replacing `http.conf`).
 3. Create an API token for deploys (Workers Scripts: Edit, Workers Routes: Edit,
    Account: Workers R2 Storage: Read) if deploys run from CI.
-4. Set up the [upload credentials exchange](#deploy-credentials).
+4. Set up [sts](https://github.com/whatwg/sts), which gives deploys their
+   upload credentials.
 
 ```sh
 npm ci   # once, installs wrangler
-npm run deploy               # whatwg-sites, serving the sites
-npm run deploy:credentials   # sts, see Deploy credentials
+npm run deploy
 ```
 
 The production Worker has `workers_dev: false` and starts with **no routes**,
@@ -402,9 +400,8 @@ workflow step that gets them fails if `sts` refuses or can't be reached. So:
 1. Protect `main` with rulesets: spec-factory's
    `factory.py --update-settings --all` for the standards; by hand for
    whatwg.org.
-2. Deploy `sts`, see [Deploy credentials](#deploy-credentials), and merge
-   this directory (the workflows use `credentials/action.yml` from misc-server's
-   `main`).
+2. Set up and deploy [sts](https://github.com/whatwg/sts); the workflows use
+   its action from its `main`.
 3. Merge whatwg.org (it deploys the shared `deploy.sh` to resources.whatwg.org,
    which the standards download), html and spec-factory, and regenerate the
    standards.
@@ -430,16 +427,11 @@ lock rules included).
 
 ### Deploy credentials
 
-No upload secrets are stored in GitHub. A job that deploys gets an OIDC token
-from GitHub Actions (a JWT, signed by GitHub, saying which repository, branch,
-event and workflow file the job runs), and exchanges it with a second Worker,
-`sts` (a security token service) in [`credentials/`](credentials/), for R2
-credentials that expire after an hour and can only write that repository's
-hostnames in the bucket. The deploy scripts only see the resulting `AWS_*`
-variables, the same as with an R2 API token by hand.
-
-The exchange is a composite action, [`credentials/action.yml`](credentials/action.yml),
-run as a step before the deploy:
+No upload secrets are stored in GitHub. A workflow step before the deploy runs
+[whatwg/sts](https://github.com/whatwg/sts)'s action, which exchanges the job's
+OIDC token with the `sts` Worker for R2 credentials that expire after an hour
+and can only write that repository's hostnames, and sets the `AWS_*`
+variables:
 
 ```yaml
 permissions:
@@ -447,88 +439,15 @@ permissions:
   id-token: write
 steps:
 # ... checkout and build ...
-- uses: whatwg/misc-server/cloudflare/credentials@main
+- name: Get R2 credentials
   if: github.ref == 'refs/heads/main'
-  # whatwg/whatwg.org only:
-  # with:
-  #   hosts: whatwg.org *.whatwg.org
+  uses: whatwg/sts@main
 - run: make deploy
 ```
 
-`github.ref` is `refs/pull/…/merge` for pull requests, so they skip the step
-and deploy nothing.
-
-The Worker gives credentials only when all of these hold, by exact comparison
-(see `credentials/src/credentials.js`):
-
-- the token is signed by GitHub Actions' key, for the audience `whatwg-sites`,
-  and is at most 15 minutes old;
-- the repository's owner is `whatwg`, by name and by ID (so a future account
-  with that name doesn't match);
-- the repository is `whatwg.org`, or `<name>` where `<name>.spec.whatwg.org`
-  is a standard in whatwg/sg's `db.json`;
-- the ref is the branch `refs/heads/main`, and the event is `push`,
-  `workflow_dispatch` or `repository_dispatch` (not `pull_request_target`,
-  whose runs also have the ref `main`);
-- the workflow is `.github/workflows/build.yml` from that repository's `main`;
-- the runner is GitHub-hosted.
-
-Every GitHub repository's jobs get tokens from the same issuer, so these checks
-are what keeps everyone else out. `test/credentials.test.js` tries forged and
-hostile tokens against them. Every issued and refused request is logged (in the
-Worker's logs, with the repository and run ID).
-
-What is trusted is `main` itself: anything merged there can deploy, so
-protecting `main` (spec-factory's rulesets for the standards, by hand for
-whatwg.org) is what makes "deployed" mean "reviewed".
-
-The hostnames follow from the repository: a standard's `whatwg/<name>` can only
-write `<name>.spec.whatwg.org/`. `whatwg/whatwg.org` writes `whatwg.org` and
-one-level `*.whatwg.org` hosts, and names the ones it wants in the request (its
-directory names, as R2 can't scope credentials to a wildcard), never
-`*.spec.whatwg.org`.
-
-The list of standards is read from whatwg/sg's `db.json` at build time:
-wrangler runs `tools/standards.js` before building this Worker, which writes
-`credentials/standards.json` (not committed). So a new standard can deploy once
-it's in `db.json` and this Worker has been deployed again
-(`npm run deploy:credentials`, or retrying the latest build in Workers Builds,
-since a change to whatwg/sg doesn't trigger one). Nothing is needed in GitHub.
-
-One-time setup, in the `whatwg` Cloudflare account:
-
-1. Create an R2 API token with **Object Read & Write** on `whatwg-sites` only.
-   This is the parent the temporary credentials are derived from: they can't
-   exceed it, and revoking it revokes all of them. Only its access key ID is
-   needed, not the secret access key.
-2. Create a Cloudflare API token that can create R2 temporary credentials
-   (Account: Workers R2 Storage: Edit, to be narrowed if Cloudflare documents
-   a smaller permission). Whether the R2 token's own token value works here is
-   untested.
-3. Set the Worker's secrets and deploy it:
-
-   ```sh
-   npx wrangler secret put ACCOUNT_ID -c credentials/wrangler.jsonc
-   npx wrangler secret put API_TOKEN -c credentials/wrangler.jsonc
-   npx wrangler secret put PARENT_ACCESS_KEY_ID -c credentials/wrangler.jsonc
-   npm run deploy:credentials
-   ```
-
-   It is served at `https://sts.whatwg.workers.dev/`, the default `url` of
-   `credentials/action.yml`. Once the whatwg.org zone is on Cloudflare
-   (phase 4), it moves to `https://sts.whatwg.org/`: add that as a Custom
-   Domain in `credentials/wrangler.jsonc`, change the default `url` in
-   `action.yml` (workflows use the action from `main`, so that's the only
-   client change), then turn off `workers_dev`.
-
-Only `main` may deploy this Worker. A version built from any other branch would
-run with the real secrets, so if deploys go through Workers Builds, turn off
-non-production branch builds. Both Workers also have `preview_urls: false`, so
-a version that was uploaded but not deployed isn't reachable.
-
-To be verified on the real account: that `aws s3 sync` and `aws s3 ls` work
-with prefix-scoped credentials (they list the bucket with a prefix), and that
-credentials scoped to `whatwg.org/` can't write `dom.spec.whatwg.org/`.
+Only `build.yml` on `main` of a standard in whatwg/sg's `db.json`, or of
+whatwg/whatwg.org, gets credentials. See whatwg/sts for the details, the
+security checks and its setup.
 
 ## Snapshot lock rules
 
@@ -621,7 +540,7 @@ Intentional or unavoidable differences:
 - **Phase 3:** deploys write to both marquee and R2.
 - **Phase 4:** move the whatwg.org DNS zone from DigitalOcean to Cloudflare
   with DNS-only records. Then move `sts` from `sts.whatwg.workers.dev` to
-  `sts.whatwg.org` (see [Deploy credentials](#deploy-credentials)).
+  `sts.whatwg.org` (see whatwg/sts).
 - **Phase 5:** cut over one host at a time, html.spec last.
 - **Phase 6:** decommission marquee.
 
