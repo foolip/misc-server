@@ -270,8 +270,8 @@ One-time setup (phase 2/4):
    HTTPS** (the `http:` → `https:` 301s, replacing `http.conf`).
 3. Create an API token for deploys (Workers Scripts: Edit, Workers Routes: Edit,
    Account: Workers R2 Storage: Read) if deploys run from CI.
-4. Set up [sts](https://github.com/whatwg/sts), which gives deploys their
-   upload credentials.
+4. Set up [whatwg/deploy](https://github.com/whatwg/deploy), whose `sts`
+   Worker gives deploys their upload credentials.
 
 ```sh
 npm ci   # once, installs wrangler
@@ -311,46 +311,72 @@ For each host:
 Domain in the dashboard), then restore the DNS-only A/AAAA record pointing at
 marquee. marquee keeps serving until phase 6.
 
-## Deploy scripts (phase 3)
+## Deploys (phase 3)
 
 Today three places deploy to marquee with rsync over ssh using the `MARQUEE_*`
-secrets. In phase 3 they upload to R2 too, with one shared script,
-`resources.whatwg.org/build/upload.sh` in whatwg/whatwg.org, which runs
-`aws s3 sync` (preinstalled on GitHub's runners) for each directory it's
-given, named after its host:
+secrets: whatwg/whatwg.org's `deploy.sh`, the standards' shared
+`resources.whatwg.org/build/deploy.sh` (through the spec-factory workflows),
+and whatwg/html's workflow. In phase 3 each workflow also gets a deploy job,
+after the build job, which uploads the build to R2 with
+[whatwg/deploy](https://github.com/whatwg/deploy)'s action:
 
-```sh
-bash upload.sh [--delete] <host directory>...
+```yaml
+jobs:
+  build:
+    permissions:
+      contents: read
+    steps:
+    # ... build (and rsync to marquee, until phase 6), then:
+    - uses: actions/upload-artifact@v7
+      if: github.ref == 'refs/heads/main'
+      with: { name: site, path: dom.spec.whatwg.org, include-hidden-files: true, retention-days: 1 }
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    environment: production   # main only, and a reviewer approves each deploy
+    permissions:
+      id-token: write
+    steps:
+    - uses: whatwg/deploy@main
 ```
 
-It only needs the standard AWS variables (`AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL`, and `AWS_SESSION_TOKEN` for
-temporary credentials), and doesn't care where they came from. In GitHub
-Actions it runs in a deploy job of its own after the build job, with
-credentials from whatwg/sts (see [Deploy credentials](#deploy-credentials));
-by hand, an R2 API token does the same:
+The action downloads the artifact, gets short-lived R2 credentials for the
+repository's sites from the `sts` Worker in whatwg/deploy, in exchange for the
+job's OIDC token, and runs its `upload.sh` with them. No upload secrets are
+stored in GitHub, and the credentials never leave the action. The deploy job
+is separate from the build job so that none of the build's tools and
+dependencies (Bikeshed, npm packages, other actions) run while the credentials
+exist, or can ask for an OIDC token: only the build job has the source and its
+tools, and only the deploy job has `id-token: write`.
+
+The action works out the sites from the repository: a standard's artifact is
+its site (`<name>.spec.whatwg.org`), and whatwg.org's has a directory per
+site, named after its host (whatwg.org, resources, spec, idea, images, n,
+lists and forums). Only a job in the `production` environment, from
+`build.yml` on `main` of a standard (a repository whose `standard` custom
+property is true, which only organization owners can set) or of
+whatwg/whatwg.org, gets credentials. The environment allows only `main` and
+requires a reviewer's approval for each deploy; spec-factory's
+`factory.py --update-settings` sets it up for the standards (with their
+editors as reviewers), and whatwg.org's is set up by hand. See whatwg/deploy
+for the details, the security checks and its setup.
+
+Every site is synced with deletes: what the build no longer produces is
+removed from R2, as whatwg.org's and html's rsync already do on marquee. The
+standards' rsync never deleted, so their directories on marquee may hold
+files their builds no longer produce, which the bulk copy brings along and
+their first R2 deploy deletes (see the rollout). Most files change with every
+build, so re-uploading unchanged ones costs little.
+
+By hand, `upload.sh` from whatwg/deploy only needs an R2 API token in the
+standard AWS variables:
 
 ```sh
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… \
        AWS_ENDPOINT_URL=https://<account ID>.r2.cloudflarestorage.com
-make deploy                        # in a standard's repository: builds dom.spec.whatwg.org/
-bash upload.sh dom.spec.whatwg.org
+make deploy                                   # in a standard: builds dom.spec.whatwg.org/
+bash ../deploy/upload.sh --delete dom.spec.whatwg.org
 ```
-
-Most files change with every build, so re-uploading unchanged ones costs
-little.
-
-- **whatwg/whatwg.org** uses `rsync --delete` for whatwg.org and other sites,
-  including lists.whatwg.org (~88k files) and forums.whatwg.org (~4k files).
-  Equivalent: `upload.sh --delete whatwg.org *.whatwg.org`.
-- **`resources.whatwg.org/build/deploy.sh`** (every Bikeshed spec, via the
-  spec-factory workflows) syncs without `--delete`, and adds
-  `commit-snapshots/<sha>/` and `review-drafts/<name>/`. Equivalent:
-  `upload.sh <shortname>.spec.whatwg.org`.
-- **whatwg/html's workflow** syncs with `--delete` but excludes
-  `commit-snapshots` and `review-drafts`, then syncs those separately.
-  Equivalent: `upload.sh --delete html.spec.whatwg.org`. The excludes are now
-  required: deleting a locked object fails, which would fail the sync.
 
 **Snapshots.** `commit-snapshots/` and `review-drafts/` are locked, so any
 attempt to overwrite an object there fails, even with identical content, and
@@ -374,27 +400,26 @@ snapshots, upload time and build time are nearly the same.
 
 ### Rollout
 
-The changes (each a branch `r2-upload`):
+The changes (each a branch `r2-upload`): the workflows of whatwg/whatwg.org
+and whatwg/html, and spec-factory's `build.yml.template` (regenerating the
+standards' repositories with `factory.py` then updates each `build.yml`).
+Nothing else in those repositories changes. The deploy jobs fail if `sts`
+refuses or can't be reached, so:
 
-- **whatwg/whatwg.org**: `resources.whatwg.org/build/upload.sh`, and its
-  workflow: the build job keeps the rsync to marquee and passes the sites to a
-  deploy job, which gets credentials and runs `upload.sh`.
-- **whatwg/spec-factory**: `build.yml.template` gets the same build and deploy
-  jobs. Regenerating the standards' repositories with `factory.py` then
-  updates each `build.yml`.
-- **whatwg/html**: the same, in its workflow.
-
-The deploy jobs fail if `sts` refuses or can't be reached, so:
-
-1. Protect `main` with rulesets, and create the `production` environment:
-   spec-factory's `factory.py --update-settings --all` for the standards; by
-   hand for whatwg.org (environment: selected branch `main`, required
-   reviewers).
-2. Set up and deploy [sts](https://github.com/whatwg/sts); the workflows use
-   its action from its `main`.
-3. Merge whatwg.org (it publishes `upload.sh` at resources.whatwg.org, which
-   the standards and html download), then html and spec-factory, and
-   regenerate the standards.
+1. Create the bucket and apply the lock rules (phase 2).
+2. In GitHub: rulesets protecting `main` and the `production` environment
+   (spec-factory's `factory.py --update-settings --all` for the standards; by
+   hand for whatwg.org: selected branch `main`, required reviewers), and the
+   `standard` custom property (only editable by organization actors, included
+   in OIDC tokens, set on each standard).
+3. whatwg/deploy exists, with `main` protected and few people with write
+   access, and the `sts` Worker is deployed from it.
+4. Bulk-copy marquee into the bucket, then check what the first deploys would
+   delete: for each standard, `aws s3 sync --delete --dryrun` of its latest
+   build against the bucket, with the same excludes as `upload.sh`. Anything
+   worth keeping is better as a redirect in `config/hosts.json` than as a
+   file no build produces.
+5. Merge the workflow changes, in any order: none depends on another.
 
 Repositories that deploy to marquee today (from a code search for
 `MARQUEE_DEPLOY_KEY` in whatwg):
@@ -415,50 +440,14 @@ of the five is in `debian/marquee/DOMAINS`, so neither nginx nor the Worker
 serves them until a site config is added (which `npm run convert` picks up,
 lock rules included).
 
-### Deploy credentials
+### Phase 6
 
-No upload secrets are stored in GitHub. The deploy job runs
-[whatwg/sts](https://github.com/whatwg/sts)'s action, which exchanges the job's
-OIDC token with the `sts` Worker for R2 credentials that expire after an hour
-and can only write that repository's hostnames, and sets the `AWS_*`
-variables for `upload.sh`. The deploy job is separate from the build job so
-that none of the build's tools and dependencies (Bikeshed, npm packages, other
-actions) run while the credentials exist, or can ask for an OIDC token: only
-the build job has the source and its tools, and only the deploy job has
-`id-token: write`.
-
-```yaml
-jobs:
-  build:
-    permissions:
-      contents: read
-    steps:
-    # ... build, then:
-    - uses: actions/upload-artifact@v7
-      if: github.ref == 'refs/heads/main'
-      with: { name: site, path: dom.spec.whatwg.org, include-hidden-files: true, retention-days: 1 }
-  deploy:
-    needs: build
-    if: github.ref == 'refs/heads/main'
-    environment: production   # main only, and a reviewer approves each deploy
-    permissions:
-      id-token: write
-    steps:
-    - uses: actions/download-artifact@v8
-      with: { name: site, path: dom.spec.whatwg.org }
-    - uses: whatwg/sts@main
-    - run: |
-        curl --fail --silent --show-error --remote-name https://resources.whatwg.org/build/upload.sh
-        bash upload.sh dom.spec.whatwg.org
-```
-
-Only a job in the `production` environment, from `build.yml` on `main` of a
-standard (a repository whose `standard` custom property is true, which only
-organization owners can set) or of whatwg/whatwg.org, gets credentials.
-The environment allows only `main` and requires a reviewer's approval for
-each deploy; spec-factory's `factory.py --update-settings` sets it up for the
-standards (with their editors as reviewers), and whatwg.org's is set up by
-hand. See whatwg/sts for the details, the security checks and its setup.
+Decommissioning marquee removes the rsync: from `resources.whatwg.org/build/deploy.sh`
+and whatwg.org's `deploy.sh` (with their `SERVER*` variables), html's "Deploy"
+step, and the `MARQUEE_*` secrets in the workflows and the repositories'
+settings. `deploy.sh` then only builds, and could become `build.sh` (and
+`make deploy` `make build` in spec-factory's Makefile template). Nothing
+R2-related is on resources.whatwg.org, so nothing there needs removing.
 
 ## Snapshot lock rules
 
@@ -551,9 +540,9 @@ Intentional or unavoidable differences:
 - **Phase 3:** deploys write to both marquee and R2.
 - **Phase 4:** move the whatwg.org DNS zone from DigitalOcean to Cloudflare
   with DNS-only records. Then move `sts` from `sts.whatwg.workers.dev` to
-  `sts.whatwg.org` (see whatwg/sts).
+  `sts.whatwg.org` (see whatwg/deploy).
 - **Phase 5:** cut over one host at a time, html.spec last.
-- **Phase 6:** decommission marquee.
+- **Phase 6:** decommission marquee (see [Phase 6](#phase-6)).
 
 ## Open questions
 
