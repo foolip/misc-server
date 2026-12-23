@@ -386,9 +386,10 @@ The changes (each a branch `r2-upload`):
 
 The deploy jobs fail if `sts` refuses or can't be reached, so:
 
-1. Protect `main` with rulesets: spec-factory's
-   `factory.py --update-settings --all` for the standards; by hand for
-   whatwg.org.
+1. Protect `main` with rulesets, and create the `production` environment:
+   spec-factory's `factory.py --update-settings --all` for the standards; by
+   hand for whatwg.org (environment: selected branch `main`, required
+   reviewers).
 2. Set up and deploy [sts](https://github.com/whatwg/sts); the workflows use
    its action from its `main`.
 3. Merge whatwg.org (it publishes `upload.sh` at resources.whatwg.org, which
@@ -439,6 +440,7 @@ jobs:
   deploy:
     needs: build
     if: github.ref == 'refs/heads/main'
+    environment: production   # main only, and a reviewer approves each deploy
     permissions:
       id-token: write
     steps:
@@ -450,9 +452,12 @@ jobs:
         bash upload.sh dom.spec.whatwg.org
 ```
 
-Only `build.yml` on `main` of a standard in whatwg/sg's `db.json`, or of
-whatwg/whatwg.org, gets credentials. See whatwg/sts for the details, the
-security checks and its setup.
+Only a job in the `production` environment, from `build.yml` on `main` of a
+standard in whatwg/sg's `db.json` or of whatwg/whatwg.org, gets credentials.
+The environment allows only `main` and requires a reviewer's approval for
+each deploy; spec-factory's `factory.py --update-settings` sets it up for the
+standards (with their editors as reviewers), and whatwg.org's is set up by
+hand. See whatwg/sts for the details, the security checks and its setup.
 
 ## Snapshot lock rules
 
