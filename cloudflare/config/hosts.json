@@ -97,6 +97,26 @@
         {"match":"=","path":"/mailing-list.pl","return":{"code":410}}
       ]
     },
+    "bluetooth.spec.whatwg.org": {
+      "serveFiles": true,
+      "server": {
+        "addHeader": [
+          ["Access-Control-Allow-Origin","*",true],
+          ["Strict-Transport-Security","max-age=63072000; includeSubDomains; preload",true],
+          ["X-Content-Type-Options","nosniff",true]
+        ],
+        "fancyindex": true,
+        "fancyindexExactSize": false,
+        "fancyindexCssHref": "https://resources.whatwg.org/nginx-fancyindex-whatwg.css",
+        "charset": "utf-8",
+        "types": 2
+      },
+      "locations": [
+        {"match":"","path":"/commit-snapshots","fancyindexDefaultSort":"date_desc"},
+        {"match":"","path":"/review-drafts","fancyindexDefaultSort":"name_desc"},
+        {"match":"~*","regex":"\\.js$","defaultType":"text/javascript; charset=utf-8","types":1}
+      ]
+    },
     "books.idea.whatwg.org": {
       "serveFiles": true,
       "server": {
@@ -458,6 +478,26 @@
         "charset": "utf-8",
         "types": 2
       }
+    },
+    "hid.spec.whatwg.org": {
+      "serveFiles": true,
+      "server": {
+        "addHeader": [
+          ["Access-Control-Allow-Origin","*",true],
+          ["Strict-Transport-Security","max-age=63072000; includeSubDomains; preload",true],
+          ["X-Content-Type-Options","nosniff",true]
+        ],
+        "fancyindex": true,
+        "fancyindexExactSize": false,
+        "fancyindexCssHref": "https://resources.whatwg.org/nginx-fancyindex-whatwg.css",
+        "charset": "utf-8",
+        "types": 2
+      },
+      "locations": [
+        {"match":"","path":"/commit-snapshots","fancyindexDefaultSort":"date_desc"},
+        {"match":"","path":"/review-drafts","fancyindexDefaultSort":"name_desc"},
+        {"match":"~*","regex":"\\.js$","defaultType":"text/javascript; charset=utf-8","types":1}
+      ]
     },
     "html-differences.whatwg.org": {
       "serveFiles": false,
@@ -3256,6 +3296,26 @@
         {"match":"=","path":"/logo-mime.svg","return":{"code":301,"text":"/logo-mimesniff.svg"}}
       ]
     },
+    "serial.spec.whatwg.org": {
+      "serveFiles": true,
+      "server": {
+        "addHeader": [
+          ["Access-Control-Allow-Origin","*",true],
+          ["Strict-Transport-Security","max-age=63072000; includeSubDomains; preload",true],
+          ["X-Content-Type-Options","nosniff",true]
+        ],
+        "fancyindex": true,
+        "fancyindexExactSize": false,
+        "fancyindexCssHref": "https://resources.whatwg.org/nginx-fancyindex-whatwg.css",
+        "charset": "utf-8",
+        "types": 2
+      },
+      "locations": [
+        {"match":"","path":"/commit-snapshots","fancyindexDefaultSort":"date_desc"},
+        {"match":"","path":"/review-drafts","fancyindexDefaultSort":"name_desc"},
+        {"match":"~*","regex":"\\.js$","defaultType":"text/javascript; charset=utf-8","types":1}
+      ]
+    },
     "spec.whatwg.org": {
       "serveFiles": true,
       "server": {
@@ -3395,6 +3455,26 @@
       ]
     },
     "urlpattern.spec.whatwg.org": {
+      "serveFiles": true,
+      "server": {
+        "addHeader": [
+          ["Access-Control-Allow-Origin","*",true],
+          ["Strict-Transport-Security","max-age=63072000; includeSubDomains; preload",true],
+          ["X-Content-Type-Options","nosniff",true]
+        ],
+        "fancyindex": true,
+        "fancyindexExactSize": false,
+        "fancyindexCssHref": "https://resources.whatwg.org/nginx-fancyindex-whatwg.css",
+        "charset": "utf-8",
+        "types": 2
+      },
+      "locations": [
+        {"match":"","path":"/commit-snapshots","fancyindexDefaultSort":"date_desc"},
+        {"match":"","path":"/review-drafts","fancyindexDefaultSort":"name_desc"},
+        {"match":"~*","regex":"\\.js$","defaultType":"text/javascript; charset=utf-8","types":1}
+      ]
+    },
+    "usb.spec.whatwg.org": {
       "serveFiles": true,
       "server": {
         "addHeader": [

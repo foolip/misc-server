@@ -16,7 +16,7 @@ host is served by the Worker yet.
             └─────────────────────────────────────────────────────────────────────┘
 ```
 
-- **One Worker**, `whatwg-sites` (the same name as the bucket), serves all 49 hosts in `debian/marquee/DOMAINS`.
+- **One Worker**, `whatwg-sites` (the same name as the bucket), serves all 53 hosts in `debian/marquee/DOMAINS`.
   17 of them only redirect; the other 32 serve files.
 - **One R2 bucket, `whatwg-sites`** (binding `BUCKET`), holds every host's
   files at `<host>/<path>`, mirroring marquee's `/var/www/<host>/<path>`:
@@ -34,7 +34,7 @@ host is served by the Worker yet.
 - **Snapshots are write-once.** `config/lock-rules.json` has an R2
   [bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/)
   rule with indefinite retention for `<host>/commit-snapshots/` and
-  `<host>/review-drafts/` of every host that serves files (64 rules; the limit
+  `<host>/review-drafts/` of every host that serves files (72 rules; the limit
   is 1,000). Locked objects can't be overwritten or deleted. R2 can't lock
   individual objects, only prefixes, which is why there is one rule per host.
   See [Snapshot lock rules](#snapshot-lock-rules).
@@ -437,11 +437,15 @@ whatwg/webidl whatwg/websockets whatwg/xhr
 ```
 
 Directories on marquee without a deploying repository, to copy once in phase 2:
-books.idea, figures.idea, and whatever the inventory finds. hid and serial
-deploy to marquee, and bluetooth, nfc and usb have directories there, but none
-of the five is in `debian/marquee/DOMAINS`, so neither nginx nor the Worker
-serves them until a site config is added (which `npm run convert` picks up,
-lock rules included).
+books.idea, figures.idea, and whatever the inventory finds.
+
+bluetooth, hid, serial and usb are standards whose sites weren't served by
+marquee, though hid and serial deploy there and bluetooth and usb have
+directories. They now have site configs and are in `debian/marquee/DOMAINS`,
+so the Worker serves them too (lock rules included). They need DNS records
+before marquee's certbot or a cutover can use them, and aren't in
+`../test/certs.mjs` until then. nfc is in whatwg/sg's `db.json` but has no
+repository, so nothing deploys it.
 
 ### Phase 6
 

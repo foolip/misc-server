@@ -18,7 +18,7 @@ test('config/hosts.json is up to date', () => {
 test('all DOMAINS are converted', () => {
   const config = convert(real);
   const hosts = Object.values(config.hosts);
-  assert.equal(hosts.length, 49);
+  assert.equal(hosts.length, 53);
   assert.equal(hosts.filter(h => h.return).length, 17);
 });
 
@@ -95,7 +95,7 @@ test('config/lock-rules.json is up to date and covers every file-serving host', 
   const actual = fs.readFileSync(new URL('../config/lock-rules.json', import.meta.url), 'utf8');
   assert.equal(actual, renderRules(config), 'run `npm run lock-rules` in cloudflare/');
   const { rules } = lockRules(config);
-  assert.equal(rules.length, 2 * 32);
+  assert.equal(rules.length, 2 * 36);
   assert.ok(rules.length <= 1000, 'R2 allows at most 1,000 lock rules per bucket');
   assert.ok(rules.some(r => r.prefix === 'html.spec.whatwg.org/commit-snapshots/'));
   assert.ok(rules.some(r => r.prefix === 'dom.spec.whatwg.org/review-drafts/'));
