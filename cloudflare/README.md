@@ -349,13 +349,14 @@ dependencies (Bikeshed, npm packages, other actions) run while the credentials
 exist, or can ask for an OIDC token: only the build job has the source and its
 tools, and only the deploy job has `id-token: write`.
 
-The action works out the sites from the repository: a standard's artifact is
-its site (`<name>.spec.whatwg.org`), and whatwg.org's has a directory per
-site, named after its host (whatwg.org, resources, spec, idea, images, n,
-lists and forums). Only a job in the `production` environment, from
-`build.yml` on `main` of a standard (a repository whose `standard` custom
-property is true, which only organization owners can set) or of
-whatwg/whatwg.org, gets credentials. The environment allows only `main` and
+What a repository may deploy comes from its `site` custom property, which
+only organization owners can set: a standard's host (e.g.
+`fullscreen.spec.whatwg.org`), or `whatwg.org` for whatwg.org's sites
+(whatwg.org, resources, spec, idea, images, n, lists and forums, a fixed list
+in whatwg/deploy). A standard's artifact is its site, and whatwg.org's has a
+directory per site, named after its host. Only a job in the `production`
+environment, from `build.yml` on `main` of a repository with a `site`, gets
+credentials. The environment allows only `main` and
 requires a reviewer's approval for each deploy; spec-factory's
 `factory.py --update-settings` sets it up for the standards (with their
 editors as reviewers), and whatwg.org's is set up by hand. See whatwg/deploy
@@ -411,8 +412,9 @@ refuses or can't be reached, so:
    (spec-factory's `factory.py --update-settings --all` for the standards; by
    hand for whatwg.org: selected branch `main`, required reviewers, and "Allow
    administrators to bypass configured protection rules" off), and the
-   `standard` custom property (only editable by organization actors, included
-   in OIDC tokens, set on each standard).
+   `site` custom property (a string only editable by organization actors,
+   included in OIDC tokens, set on each standard to its host and on
+   whatwg.org to `whatwg.org`).
 3. whatwg/deploy exists, with `main` protected and few people with write
    access, and the `sts` Worker is deployed from it.
 4. Bulk-copy marquee into the bucket, then check what the first deploys would
