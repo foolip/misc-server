@@ -21,6 +21,7 @@ jobs:
         node-version: lts/*
     - name: Check that config/ matches the nginx config
       run: npm run check-config
+    - run: shellcheck credentials/get-credentials.sh
     - run: npm ci
     - name: Unit tests and offline replay of test/
       run: npm test

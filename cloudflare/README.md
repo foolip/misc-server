@@ -317,9 +317,20 @@ marquee. marquee keeps serving until phase 6.
 
 Today three places deploy to marquee with rsync over ssh using the `MARQUEE_*`
 secrets. In phase 3 they write to R2 too, with `aws s3 sync` (preinstalled on
-GitHub's runners) against the R2 endpoint, with short-lived credentials from
-`resources.whatwg.org/build/r2-credentials.sh`, which also sets
-`AWS_ENDPOINT_URL` (see [Deploy credentials](#deploy-credentials)):
+GitHub's runners) against the R2 endpoint. Each script uploads whenever the
+standard AWS variables are set (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+`AWS_ENDPOINT_URL`, and `AWS_SESSION_TOKEN` for temporary credentials), and
+doesn't care where they came from. In GitHub Actions a step before the deploy
+sets them (see [Deploy credentials](#deploy-credentials)); by hand, an R2 API
+token does the same:
+
+```sh
+export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… \
+       AWS_ENDPOINT_URL=https://<account ID>.r2.cloudflarestorage.com
+make deploy   # in a standard's repository
+```
+
+The upload itself:
 
 ```sh
 aws s3 sync out/ "s3://whatwg-sites/$HOST/" \
@@ -374,26 +385,29 @@ snapshots, upload time and build time are nearly the same.
 
 The changes (each a branch `r2-upload`):
 
-- **whatwg/whatwg.org**: `resources.whatwg.org/build/r2-credentials.sh` (gets
-  the credentials), `deploy.sh` (whatwg.org, resources, spec, idea, images, n,
-  lists and forums, with `--delete`), the shared
+- **whatwg/whatwg.org**: `deploy.sh` (whatwg.org, resources, spec, idea,
+  images, n, lists and forums, with `--delete`), the shared
   `resources.whatwg.org/build/deploy.sh` (every Bikeshed standard, no deletes,
   snapshots and review drafts uploaded once) and the workflow.
 - **whatwg/spec-factory**: `build.yml.template` gives the job
-  `id-token: write`. Regenerating the standards' repositories with
-  `factory.py` then updates each `build.yml`.
-- **whatwg/html**: an "Upload to R2" step after the rsync.
+  `id-token: write` and gets the credentials before `make deploy`.
+  Regenerating the standards' repositories with `factory.py` then updates each
+  `build.yml`.
+- **whatwg/html**: getting the credentials and an "Upload to R2" step after the
+  rsync.
 
-A deploy script skips the upload when its job lacks `id-token: write`, but once
-it has it, failing to get credentials fails the deploy. So:
+The deploy scripts skip the upload when no credentials are set, but the
+workflow step that gets them fails if `sts` refuses or can't be reached. So:
 
 1. Protect `main` with rulesets: spec-factory's
    `factory.py --update-settings --all` for the standards; by hand for
    whatwg.org.
-2. Deploy `sts`, see [Deploy credentials](#deploy-credentials).
-3. Merge whatwg.org (it deploys `r2-credentials.sh` and the shared `deploy.sh`
-   to resources.whatwg.org, which the others download), then html and
-   spec-factory, and regenerate the standards.
+2. Deploy `sts`, see [Deploy credentials](#deploy-credentials), and merge
+   this directory (the workflows use `credentials/action.yml` from misc-server's
+   `main`).
+3. Merge whatwg.org (it deploys the shared `deploy.sh` to resources.whatwg.org,
+   which the standards download), html and spec-factory, and regenerate the
+   standards.
 
 Repositories that deploy to marquee today (from a code search for
 `MARQUEE_DEPLOY_KEY` in whatwg):
@@ -420,10 +434,29 @@ No upload secrets are stored in GitHub. A job that deploys gets an OIDC token
 from GitHub Actions (a JWT, signed by GitHub, saying which repository, branch,
 event and workflow file the job runs), and exchanges it with a second Worker,
 `sts` (a security token service) in [`credentials/`](credentials/), for R2
-credentials that expire after 15 minutes and can only write that repository's
-hostnames in the bucket. `resources.whatwg.org/build/r2-credentials.sh` in
-whatwg/whatwg.org does the exchange for all the deploy scripts; the job needs
-`permissions: id-token: write`.
+credentials that expire after an hour and can only write that repository's
+hostnames in the bucket. The deploy scripts only see the resulting `AWS_*`
+variables, the same as with an R2 API token by hand.
+
+The exchange is a composite action, [`credentials/action.yml`](credentials/action.yml),
+run as a step before the deploy:
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+steps:
+# ... checkout and build ...
+- uses: whatwg/misc-server/cloudflare/credentials@main
+  if: github.ref == 'refs/heads/main'
+  # whatwg/whatwg.org only:
+  # with:
+  #   hosts: whatwg.org *.whatwg.org
+- run: make deploy
+```
+
+`github.ref` is `refs/pull/…/merge` for pull requests, so they skip the step
+and deploy nothing.
 
 The Worker gives credentials only when all of these hold, by exact comparison
 (see `credentials/src/credentials.js`):
@@ -481,12 +514,12 @@ One-time setup, in the `whatwg` Cloudflare account:
    npm run deploy:credentials
    ```
 
-   It is served at `https://sts.whatwg.workers.dev/`, which
-   `r2-credentials.sh` points to. Once the whatwg.org zone is on Cloudflare
+   It is served at `https://sts.whatwg.workers.dev/`, the default `url` of
+   `credentials/action.yml`. Once the whatwg.org zone is on Cloudflare
    (phase 4), it moves to `https://sts.whatwg.org/`: add that as a Custom
-   Domain in `credentials/wrangler.jsonc`, change `R2_CREDENTIALS_URL` in
-   `r2-credentials.sh` (every deploy downloads it, so that's the only client
-   change), then turn off `workers_dev`.
+   Domain in `credentials/wrangler.jsonc`, change the default `url` in
+   `action.yml` (workflows use the action from `main`, so that's the only
+   client change), then turn off `workers_dev`.
 
 Only `main` may deploy this Worker. A version built from any other branch would
 run with the real secrets, so if deploys go through Workers Builds, turn off
