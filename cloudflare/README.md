@@ -328,11 +328,11 @@ jobs:
     steps:
     # ... build (and rsync to marquee, until phase 6), then:
     - uses: actions/upload-artifact@v7
-      if: github.ref == 'refs/heads/main'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       with: { name: site, path: dom.spec.whatwg.org, include-hidden-files: true, retention-days: 1 }
   deploy:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     environment: production   # main only, and a reviewer approves each deploy
     permissions:
       id-token: write
