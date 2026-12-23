@@ -268,10 +268,21 @@ One-time setup (phase 2/4):
    before copying any snapshots into it.
 2. In the whatwg.org zone, turn on **SSL/TLS → Edge Certificates → Always Use
    HTTPS** (the `http:` → `https:` 301s, replacing `http.conf`).
-3. Create an API token for deploys (Workers Scripts: Edit, Workers Routes: Edit,
-   Account: Workers R2 Storage: Read) if deploys run from CI.
+3. Connect whatwg/misc-server to the Worker with **Workers Builds**
+   (Cloudflare's Git integration: Workers & Pages → whatwg-sites → Settings →
+   Builds), so that every merge to `main` that touches `cloudflare/` deploys
+   it. No Cloudflare token is stored in GitHub; Cloudflare's GitHub app reads
+   the repository, and should be installed for misc-server and whatwg/deploy
+   only.
+   - Production branch: `main`. Non-production branch builds: **off**, so
+     nothing but `main` is ever built with the account's settings.
+   - Root directory: `cloudflare`. Build watch paths: `cloudflare/*`.
+   - Build command: `npm ci && npm run check-config && npm test`, so a failing
+     test stops the deploy. Deploy command: `npx wrangler deploy`.
 4. Set up [whatwg/deploy](https://github.com/whatwg/deploy), whose `sts`
-   Worker gives deploys their upload credentials.
+   Worker gives deploys their upload credentials, the same way.
+
+By hand, which Workers Builds makes unnecessary but which works the same:
 
 ```sh
 npm ci   # once, installs wrangler
@@ -410,13 +421,15 @@ refuses or can't be reached, so:
 1. Create the bucket and apply the lock rules (phase 2).
 2. In GitHub: rulesets protecting `main` and the `production` environment
    (spec-factory's `factory.py --update-settings --all` for the standards; by
-   hand for whatwg.org: selected branch `main`, required reviewers, and "Allow
-   administrators to bypass configured protection rules" off), and the
+   hand for whatwg.org: selected branch `main`, the organization's admins as
+   required reviewers, and "Allow administrators to bypass configured
+   protection rules" off), and the
    `site` custom property (a string only editable by organization actors,
    included in OIDC tokens, set on each standard to its host and on
    whatwg.org to `whatwg.org`).
-3. whatwg/deploy exists, with `main` protected and few people with write
-   access, and the `sts` Worker is deployed from it.
+3. whatwg/deploy exists, with `main` protected and only the organization's
+   admins with write access, and the `sts` Worker is deployed from it with
+   Workers Builds.
 4. Bulk-copy marquee into the bucket, then check what the first deploys would
    delete: for each standard, `aws s3 sync --delete --dryrun` of its latest
    build against the bucket, with the same excludes as `upload.sh`. Anything
