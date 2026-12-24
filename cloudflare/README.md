@@ -289,7 +289,9 @@ environment, from `build.yml` on `main` of a repository with a `site`, gets
 credentials. The environment allows only `main` and
 requires a reviewer's approval for each deploy; spec-factory's
 `factory.py --update-settings` sets it up for the standards (with their
-editors as reviewers), and whatwg.org's is set up by hand. See whatwg/deploy
+editors as reviewers, who may approve their own deploys), and whatwg.org's
+is set up by hand (with the organization's admins as reviewers, none of whom
+may approve a deploy they triggered). See whatwg/deploy
 for the details, the security checks and its setup.
 
 Every site is synced with deletes: what the build no longer produces is
@@ -338,8 +340,8 @@ refuses or can't be reached, so:
 2. In GitHub: rulesets protecting `main` and the `production` environment
    (spec-factory's `factory.py --update-settings --all` for the standards; by
    hand for whatwg.org: selected branch `main`, the organization's admins as
-   required reviewers, and "Allow administrators to bypass configured
-   protection rules" off), and the
+   required reviewers, "Prevent self-review" on, and "Allow administrators to
+   bypass configured protection rules" off), and the
    `site` custom property (a string only editable by organization actors,
    included in OIDC tokens, set on each standard to its host and on
    whatwg.org to `whatwg.org`).
