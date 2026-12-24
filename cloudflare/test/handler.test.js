@@ -7,7 +7,7 @@ function setup(files = {}, filesWithMtime = []) {
   const bucket = new MemoryBucket(files);
   for (const [key, value, mtime] of filesWithMtime) bucket.put(key, value, { mtime });
   const cache = new MemoryCache();
-  const deps = { hosts: ['dom.spec.whatwg.org'], bucket, listingCache: cache };
+  const deps = { bucket, listingCache: cache };
   const fetch = (url, init = {}) => handle(new Request(url, init), deps);
   return { bucket, cache, deps, fetch };
 }
@@ -380,19 +380,9 @@ describe('listings', () => {
 });
 
 describe('hosts', () => {
-  test('unknown host', async () => {
-    const { fetch } = setup();
-    assert.equal((await fetch('https://example.com/')).status, 421);
-  });
-
   test('the host comes from the request URL, in any case', async () => {
     const { fetch } = setup({ 'dom.spec.whatwg.org/a.txt': 'x' });
     assert.equal((await fetch('https://DOM.spec.whatwg.org/a.txt')).status, 200);
-  });
-
-  test('a standard that isn\'t listed isn\'t served, even with files', async () => {
-    const { fetch } = setup({ 'url.spec.whatwg.org/index.html': 'x' });
-    assert.equal((await fetch('https://url.spec.whatwg.org/')).status, 421);
   });
 });
 

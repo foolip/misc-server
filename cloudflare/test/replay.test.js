@@ -37,7 +37,6 @@ class EverythingBucket {
 }
 
 const deps = {
-  hosts,
   bucket: new EverythingBucket(),
 };
 

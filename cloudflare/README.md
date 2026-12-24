@@ -19,9 +19,9 @@ marquee for now; it will need more than the one behavior described here.
             └────────────────────────────────────────────────────────────────────┘
 ```
 
-- **One Worker**, `whatwg-sites` (the same name as the bucket), serves the
-  hosts in `config/standards.json`, all the same way. Any other host gets
-  `421`.
+- **One Worker**, `whatwg-sites` (the same name as the bucket), serves every
+  host routed to it the same way, from the bucket. The routes (Custom
+  Domains) are the hosts in `config/standards.json`.
 - **One R2 bucket, `whatwg-sites`** (binding `BUCKET`), holds each site's
   files at `<host>/<path>`, mirroring marquee's `/var/www/<host>/<path>`:
   ```
@@ -43,7 +43,7 @@ Files:
 | --- | --- |
 | `config/standards.json` | The standards the Worker serves |
 | `wrangler.jsonc` | Worker config: R2 binding and routes |
-| `src/index.js` | Worker entry point; passes the list, bucket and caches to the handler |
+| `src/index.js` | Worker entry point; passes the bucket and caches to the handler |
 | `src/handler.js` | Request handling: files, listings, errors, headers, caching |
 | `src/types.js` | Content types |
 | `src/path.js` | URI decoding/normalization, extensions, escaping |
@@ -52,15 +52,15 @@ Files:
 | `tools/try-local.js` | Seed local R2 from production and compare (see below) |
 | `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
-The handler takes the list, bucket and caches as arguments, so all of it runs
+The handler takes the bucket and caches as arguments, so all of it runs
 under Node in tests with in-memory fakes.
 
 ### Request handling
 
 The Worker serves the standards the way marquee's nginx does:
 
-1. **Host.** From the request URL, that is the `Host` header. A host not in
-   `config/standards.json` gets `421`.
+1. **Host.** From the request URL, that is the `Host` header. Only hosts with
+   a Custom Domain reach the Worker.
 2. **Path.** Percent-decoded (`%2F` counts as `/`), slashes merged, dot
    segments resolved. Invalid escapes and `..` above the root get `400`.
 3. Methods other than GET and HEAD get `405`.
@@ -434,9 +434,7 @@ Intentional or unavoidable differences:
    existing one with `405`; the Worker answers `405` either way.
 10. **Default error pages** end with `nginx` instead of `nginx/1.18.0`, and
     there is no `Server: nginx` header (Cloudflare sends `Server: cloudflare`).
-11. **Unknown hosts** get `421`. With Custom Domains, only configured hosts
-    reach the Worker.
-12. **Deploys take up to a minute to show up.** Responses are cached for 60
+11. **Deploys take up to a minute to show up.** Responses are cached for 60
     seconds per Cloudflare location (see [Response cache](#response-cache)),
     so a changed file can be served stale for that long; nginx serves the new
     file immediately. Browsers see the same `Cache-Control` as from nginx.

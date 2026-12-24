@@ -6,7 +6,6 @@
 // in the Workers runtime and under Node in tests:
 //
 //   handle(request, {
-//     hosts,           // the hosts to serve (config/standards.json)
 //     bucket,          // R2 bucket (or fake) with all files, keyed <host><path>
 //     listingCache,    // optional Cache API object for rendered listings
 //     responseCache,   // optional Cache API object for whole responses
@@ -55,13 +54,8 @@ const REASONS = {
 export async function handle(request, deps) {
   const url = new URL(request.url);
   // The host from the request URL, i.e. the Host header.
+  // Only hosts with a Custom Domain reach the Worker.
   const host = url.hostname.toLowerCase();
-  if (!deps.hosts.includes(host)) {
-    return new Response(`Unknown host ${host}\n`, {
-      status: 421,
-      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
-  }
 
   // The response cache: whole GET responses per URL, for
   // RESPONSE_CACHE_SECONDS. HEAD and conditional requests are answered from
