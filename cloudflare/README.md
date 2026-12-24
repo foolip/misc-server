@@ -377,8 +377,10 @@ Every site is synced with deletes: what the build no longer produces is
 removed from R2, as whatwg.org's and html's rsync already do on marquee. The
 standards' rsync never deleted, so their directories on marquee may hold
 files their builds no longer produce, which the bulk copy brings along and
-their first R2 deploy deletes (see the rollout). Most files change with every
-build, so re-uploading unchanged ones costs little.
+their first R2 deploy deletes (see the rollout). Only new and changed files
+are uploaded: `upload.sh` compares each file's MD5 with R2's ETag, which is
+the MD5 for objects uploaded in one part (rclone's bulk copy included, below
+its 200 MiB multipart cutoff).
 
 By hand, `upload.sh` from whatwg/deploy only needs an R2 API token in the
 standard AWS variables:
@@ -387,28 +389,24 @@ standard AWS variables:
 export AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… \
        AWS_ENDPOINT_URL=https://<account ID>.r2.cloudflarestorage.com
 make deploy                                   # in a standard: builds dom.spec.whatwg.org/
+bash ../deploy/upload.sh --delete --dry-run dom.spec.whatwg.org   # what it would do
 bash ../deploy/upload.sh --delete dom.spec.whatwg.org
 ```
 
 **Snapshots.** `commit-snapshots/` and `review-drafts/` are locked, so any
-attempt to overwrite an object there fails, even with identical content, and
-`aws s3 sync` would try whenever the local file looks newer. So `upload.sh`
-syncs the rest of the site without them, and then uploads each snapshot or
-review draft only if it isn't in R2 yet (a re-run deploy for the same commit,
-or a review draft that is rebuilt on every deploy).
-
-Never sync the whole `commit-snapshots/` or `review-drafts/` directory. If a
-deploy fails half-way through a new snapshot, the files already uploaded are
-locked; rerunning the same `sync` only uploads the missing ones as long as the
-local files aren't newer, so a retry may need the lock rule disabled briefly.
-For a stricter guard, upload with `aws s3api put-object --if-none-match '*'`
-per file, which R2 supports
-([conditional operations](https://developers.cloudflare.com/r2/api/s3/conditional-operations/)).
+attempt to overwrite an object there fails, even with identical content. A
+rebuilt snapshot or review draft isn't always byte-for-byte the same, so
+`upload.sh` uploads a file there only if its key isn't in R2 yet, whatever its
+content, and never deletes there. A re-run deploy uploads nothing again, and
+one that failed half-way through a new snapshot completes it. Never upload to
+those directories another way (e.g. `aws s3 sync`), which can try to overwrite.
 
 **Listing dates.** Directory listings use `customMetadata.mtime`, which
-`aws s3 sync` doesn't set, so dates are upload times (the bulk copy from
-marquee with rclone in phase 2 keeps the original mtimes). For commit
-snapshots, upload time and build time are nearly the same.
+`upload.sh` doesn't set, so a file's date is when it was last uploaded: when
+it last changed, since unchanged files aren't uploaded again, or its original
+mtime from the bulk copy from marquee with rclone in phase 2, if it hasn't
+changed since. For commit snapshots, upload time and build time are nearly
+the same.
 
 ### Rollout
 
@@ -431,8 +429,8 @@ refuses or can't be reached, so:
    admins with write access, and the `sts` Worker is deployed from it with
    Workers Builds.
 4. Bulk-copy marquee into the bucket, then check what the first deploys would
-   delete: for each standard, `aws s3 sync --delete --dryrun` of its latest
-   build against the bucket, with the same excludes as `upload.sh`. Anything
+   delete: for each standard, `upload.sh --delete --dry-run` of its latest
+   build against the bucket. Anything
    worth keeping is better as a redirect in `config/hosts.json` than as a
    file no build produces.
 5. Merge the workflow changes, in any order: none depends on another.
