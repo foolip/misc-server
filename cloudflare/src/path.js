@@ -71,7 +71,7 @@ export function escapeHeaderValue(value) {
     Array.from(new TextEncoder().encode(c), b => '%' + b.toString(16).toUpperCase().padStart(2, '0')).join(''));
 }
 
-// The extension nginx uses for type lookup: after the last "." in the last
+// The extension used for the content type: after the last "." in the last
 // path segment, lowercased.
 export function extension(uri) {
   const slash = uri.lastIndexOf('/');

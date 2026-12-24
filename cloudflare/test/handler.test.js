@@ -1,6 +1,5 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import config from '../config/hosts.json' with { type: 'json' };
 import { handle } from '../src/handler.js';
 import { MemoryBucket, MemoryCache } from './helpers/memory-bucket.js';
 
@@ -8,7 +7,7 @@ function setup(files = {}, filesWithMtime = []) {
   const bucket = new MemoryBucket(files);
   for (const [key, value, mtime] of filesWithMtime) bucket.put(key, value, { mtime });
   const cache = new MemoryCache();
-  const deps = { config, bucket, listingCache: cache };
+  const deps = { hosts: ['dom.spec.whatwg.org'], bucket, listingCache: cache };
   const fetch = (url, init = {}) => handle(new Request(url, init), deps);
   return { bucket, cache, deps, fetch };
 }
@@ -178,14 +177,6 @@ describe('directories without the trailing slash', () => {
     assert.equal(ops(bucket), 'get head list');
   });
 
-  test('uses the index files of the location (forums: index.php)', async () => {
-    const { bucket, fetch } = setup({ 'forums.whatwg.org/bb3/index.php': 'x' });
-    const r = await fetch('https://forums.whatwg.org/bb3');
-    assert.equal(r.status, 301);
-    assert.equal(r.headers.get('location'), 'https://forums.whatwg.org/bb3/');
-    assert.ok(!ops(bucket).includes('list'));
-  });
-
   test('a directory with a period in its name and no index is a 404 (unlike nginx)', async () => {
     const { fetch } = setup({ 'dom.spec.whatwg.org/v1.0/a.txt': 'x' });
     assert.equal((await fetch('https://dom.spec.whatwg.org/v1.0')).status, 404);
@@ -244,8 +235,8 @@ describe('response cache', () => {
   });
 
   test('redirects and 404s are cached; the query is part of the key', async () => {
-    const { fetch, r2 } = cached();
-    for (const url of ['https://whatwg.org/specs/foo', 'https://www.whatwg.org/x?a=1']) {
+    const { fetch, r2 } = cached({ 'dom.spec.whatwg.org/dir/index.html': 'x' });
+    for (const url of ['https://dom.spec.whatwg.org/missing', 'https://dom.spec.whatwg.org/dir?a=1']) {
       const first = await fetch(url);
       await first.text();
       const calls = r2();
@@ -254,8 +245,8 @@ describe('response cache', () => {
       assert.equal(again.headers.get('location'), first.headers.get('location'));
       assert.equal(r2(), calls);
     }
-    const other = await fetch('https://www.whatwg.org/x?a=2');
-    assert.equal(other.headers.get('location'), 'https://whatwg.org/x?a=2');
+    const other = await fetch('https://dom.spec.whatwg.org/dir?a=2');
+    assert.equal(other.headers.get('location'), 'https://dom.spec.whatwg.org/dir/?a=2');
   });
 
   test('range requests, other methods and other statuses bypass the cache', async () => {
@@ -277,29 +268,23 @@ describe('response cache', () => {
 
 describe('content types', () => {
   const cases = [
-    ['https://resources.whatwg.org/x.js', 'text/javascript; charset=utf-8'],
-    ['https://resources.whatwg.org/x.JS', 'text/javascript; charset=utf-8'],
-    ['https://resources.whatwg.org/x.json', 'application/json'],
-    ['https://resources.whatwg.org/x.woff', 'application/font-woff'],
-    ['https://resources.whatwg.org/x.woff2', 'font/woff2'],
-    ['https://resources.whatwg.org/x.xml', 'text/xml; charset=utf-8'],
-    ['https://resources.whatwg.org/x.rss', 'application/rss+xml; charset=utf-8'],
-    ['https://resources.whatwg.org/x.unknown', 'application/octet-stream'],
-    ['https://resources.whatwg.org/noext', 'application/octet-stream'],
-    ['https://images.whatwg.org/x', 'image/png'],
-    ['https://images.whatwg.org/x.txt', 'text/plain; charset=utf-8'],
-    ['https://n.whatwg.org/x', 'text/plain; charset=utf-8'],
-    ['https://lists.whatwg.org/x', 'text/html; charset=utf-8'],
-    ['https://whatwg.org/news/x', 'text/html; charset=utf-8'],
-    ['https://whatwg.org/status-2008-12', 'text/plain; charset=utf-8'],
-    ['https://whatwg.org/style/x', 'text/css'],
-    ['https://forums.whatwg.org/bb3/viewtopic.php', 'text/html; charset=utf-8'],
+    ['x.html', 'text/html; charset=utf-8'],
+    ['x.js', 'text/javascript; charset=utf-8'],
+    ['x.JS', 'text/javascript; charset=utf-8'],
+    ['x.json', 'application/json'],
+    ['x.woff', 'application/font-woff'],
+    ['x.woff2', 'font/woff2'],
+    ['x.svg', 'image/svg+xml'],
+    ['x.txt', 'text/plain; charset=utf-8'],
+    ['x.xml', 'text/xml; charset=utf-8'],
+    ['x.rss', 'application/rss+xml; charset=utf-8'],
+    ['x.unknown', 'application/octet-stream'],
+    ['noext', 'application/octet-stream'],
   ];
-  for (const [url, type] of cases) {
-    test(url, async () => {
-      const key = new URL(url).hostname + new URL(url).pathname;
-      const { fetch } = setup({ [key]: 'x', [key + '__']: 'x' });
-      const r = await fetch(url);
+  for (const [file, type] of cases) {
+    test(file, async () => {
+      const { fetch } = setup({ [`dom.spec.whatwg.org/${file}`]: 'x' });
+      const r = await fetch(`https://dom.spec.whatwg.org/${file}`);
       assert.equal(r.status, 200);
       assert.equal(r.headers.get('content-type'), type);
     });
@@ -308,121 +293,18 @@ describe('content types', () => {
 
 describe('caching headers', () => {
   test('fonts and images get 7 days', async () => {
-    const { fetch } = setup({ 'resources.whatwg.org/a.png': 'x', 'resources.whatwg.org/a.ttf': 'x' });
+    const { fetch } = setup({ 'dom.spec.whatwg.org/a.png': 'x', 'dom.spec.whatwg.org/a.ttf': 'x' });
     for (const p of ['a.png', 'a.ttf']) {
-      const r = await fetch(`https://resources.whatwg.org/${p}`);
+      const r = await fetch(`https://dom.spec.whatwg.org/${p}`);
       assert.equal(r.headers.get('cache-control'), 'max-age=604800');
       const expires = Date.parse(r.headers.get('expires'));
       assert.ok(Math.abs(expires - (Date.now() + 604800e3)) < 5000);
     }
   });
   test('not on 404 or other types', async () => {
-    const { fetch } = setup({ 'resources.whatwg.org/a.css': 'x' });
-    assert.equal((await fetch('https://resources.whatwg.org/a.css')).headers.get('cache-control'), null);
-    assert.equal((await fetch('https://resources.whatwg.org/missing.png')).headers.get('cache-control'), null);
-  });
-});
-
-describe('redirects', () => {
-  test('server-level return with $request_uri', async () => {
-    const { fetch } = setup();
-    const r = await fetch('https://www.whatwg.org/a/b?c=d');
-    assert.equal(r.status, 301);
-    assert.equal(r.headers.get('location'), 'https://whatwg.org/a/b?c=d');
-    assertStandardHeaders(r);
-  });
-  test('server-level return applies to any method', async () => {
-    const { fetch } = setup();
-    const r = await fetch('https://www.whatwg.org/', { method: 'POST' });
-    assert.equal(r.status, 301);
-  });
-  test('captures that do not participate are empty', async () => {
-    const { fetch } = setup();
-    const r = await fetch('https://whatwg.org/C');
-    assert.equal(r.headers.get('location'), 'https://html.spec.whatwg.org/multipage/');
-  });
-  test('relative return becomes absolute', async () => {
-    const { fetch } = setup();
-    const r = await fetch('https://forums.whatwg.org/');
-    assert.equal(r.headers.get('location'), 'https://forums.whatwg.org/bb3/');
-  });
-  test('forums sid is stripped', async () => {
-    const { fetch } = setup();
-    const r = await fetch('https://forums.whatwg.org/bb3/viewtopic.php?f=3&p=8538&sid=1cb9e434c59258d940d476648b0301df');
-    assert.equal(r.status, 301);
-    assert.equal(r.headers.get('location'), 'https://forums.whatwg.org/bb3/viewtopic.php?f=3&p=8538');
-  });
-});
-
-describe('forums try_files', () => {
-  test('file with query appended first, then without', async () => {
-    const { fetch } = setup({
-      'forums.whatwg.org/bb3/viewtopic.php__p=1': 'one',
-      'forums.whatwg.org/bb3/viewtopic.php': 'plain',
-    });
-    assert.equal(await (await fetch('https://forums.whatwg.org/bb3/viewtopic.php?p=1')).text(), 'one');
-    assert.equal(await (await fetch('https://forums.whatwg.org/bb3/viewtopic.php?p=2')).text(), 'plain');
-    const missing = await fetch('https://forums.whatwg.org/bb3/missing.php');
-    assert.equal(missing.status, 404);
-  });
-  test('index index.php', async () => {
-    const { fetch } = setup({ 'forums.whatwg.org/bb3/index.php': 'index' });
-    const r = await fetch('https://forums.whatwg.org/bb3/');
-    assert.equal(await r.text(), 'index');
-    assert.equal(r.headers.get('content-type'), 'text/html; charset=utf-8');
-  });
-});
-
-describe('error pages', () => {
-  test('whatwg.org 404 uses /404 with status 404', async () => {
-    const { fetch } = setup({ 'whatwg.org/404': 'custom 404' });
-    const r = await fetch('https://whatwg.org/missing');
-    assert.equal(r.status, 404);
-    assert.equal(await r.text(), 'custom 404');
-    assert.equal(r.headers.get('content-type'), 'text/html; charset=utf-8');
-    assert.equal(r.headers.get('last-modified'), null);
-    assertStandardHeaders(r);
-  });
-  test('whatwg.org 410 uses /410', async () => {
-    const { fetch } = setup({ 'whatwg.org/410': 'gone' });
-    const r = await fetch('https://whatwg.org/issues');
-    assert.equal(r.status, 410);
-    assert.equal(await r.text(), 'gone');
-  });
-  test('html.spec uses /404.html', async () => {
-    const { fetch } = setup({ 'html.spec.whatwg.org/404.html': 'html 404' });
-    const r = await fetch('https://html.spec.whatwg.org/missing');
-    assert.equal(r.status, 404);
-    assert.equal(await r.text(), 'html 404');
-  });
-  test('missing error page falls back without recursion', async () => {
-    const { bucket, fetch } = setup();
-    const r = await fetch('https://whatwg.org/missing');
-    assert.equal(r.status, 404);
-    assert.match(await r.text(), /404 Not Found/);
-    assert.equal(bucket.calls.filter(([op, key]) => op === 'get' && key === 'whatwg.org/404').length, 1);
-  });
-  test('error pages ignore conditionals', async () => {
-    const { fetch } = setup({ 'whatwg.org/404': 'custom 404' });
-    const r = await fetch('https://whatwg.org/missing', { headers: { 'If-None-Match': '*', Range: 'bytes=0-1' } });
-    assert.equal(r.status, 404);
-    assert.equal(await r.text(), 'custom 404');
-  });
-  test('return 410 without error_page is the default page', async () => {
-    const { fetch } = setup();
-    const r = await fetch('https://encoding.spec.whatwg.org/index-gbk.txt');
-    assert.equal(r.status, 410);
-    assert.match(await r.text(), /410 Gone/);
-  });
-});
-
-describe('print.pdf', () => {
-  test('has Content-Disposition and the standard headers', async () => {
-    const { fetch } = setup({ 'html.spec.whatwg.org/print.pdf': 'pdf' });
-    const r = await fetch('https://html.spec.whatwg.org/print.pdf');
-    assert.equal(r.headers.get('content-disposition'), 'inline; filename=html-standard.pdf');
-    assert.equal(r.headers.get('content-type'), 'application/pdf');
-    assertStandardHeaders(r);
+    const { fetch } = setup({ 'dom.spec.whatwg.org/a.css': 'x' });
+    assert.equal((await fetch('https://dom.spec.whatwg.org/a.css')).headers.get('cache-control'), null);
+    assert.equal((await fetch('https://dom.spec.whatwg.org/missing.png')).headers.get('cache-control'), null);
   });
 });
 
@@ -503,10 +385,24 @@ describe('hosts', () => {
     assert.equal((await fetch('https://example.com/')).status, 421);
   });
 
-  test('the host comes from the request URL', async () => {
+  test('the host comes from the request URL, in any case', async () => {
+    const { fetch } = setup({ 'dom.spec.whatwg.org/a.txt': 'x' });
+    assert.equal((await fetch('https://DOM.spec.whatwg.org/a.txt')).status, 200);
+  });
+
+  test('a standard that isn\'t listed isn\'t served, even with files', async () => {
+    const { fetch } = setup({ 'url.spec.whatwg.org/index.html': 'x' });
+    assert.equal((await fetch('https://url.spec.whatwg.org/')).status, 421);
+  });
+});
+
+describe('errors', () => {
+  test('a 404 is nginx\'s page, with the standard headers', async () => {
     const { fetch } = setup();
-    const r = await fetch('https://WWW.whatwg.org/x');
-    assert.equal(r.status, 301);
-    assert.equal(r.headers.get('location'), 'https://whatwg.org/x');
+    const r = await fetch('https://dom.spec.whatwg.org/missing.html');
+    assert.equal(r.status, 404);
+    assert.equal(r.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.match(await r.text(), /<title>404 Not Found<\/title>/);
+    assertStandardHeaders(r);
   });
 });

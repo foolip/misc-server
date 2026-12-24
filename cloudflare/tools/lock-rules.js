@@ -1,57 +1,39 @@
 #!/usr/bin/env node
-// Generates config/lock-rules.json: R2 bucket lock rules that make every
-// host's commit-snapshots/ and review-drafts/ write-once (no overwrites, no
-// deletes), for every host in config/hosts.json that serves files.
+// Writes the R2 bucket lock rules that make each standard's commit-snapshots/
+// and review-drafts/ write-once (no overwrites, no deletes), for the hosts in
+// config/standards.json, to a file:
 //
-//   node tools/lock-rules.js           # write config/lock-rules.json
-//   node tools/lock-rules.js --check   # exit 1 if it is out of date
+//   node tools/lock-rules.js <file>
 //
-// Apply with (replaces all lock rules on the bucket):
-//   npm run lock-rules:apply
+// `npm run lock-rules:apply` writes them to dist/ and applies them, which
+// replaces all lock rules on the bucket.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CONFIG_DIR = path.resolve(HERE, '..', 'config');
-const OUTPUT = path.join(CONFIG_DIR, 'lock-rules.json');
-
 export const LOCKED_DIRS = ['commit-snapshots', 'review-drafts'];
 
-export function lockRules(config) {
-  const rules = [];
-  for (const [host, conf] of Object.entries(config.hosts).sort(([a], [b]) => a < b ? -1 : 1)) {
-    if (!conf.serveFiles) continue;
-    for (const dir of LOCKED_DIRS) {
-      rules.push({
-        id: `${host}-${dir}`,
-        enabled: true,
-        prefix: `${host}/${dir}/`,
-        condition: { type: 'Indefinite' },
-      });
-    }
-  }
-  return { rules };
-}
-
-export function render(config) {
-  const { rules } = lockRules(config);
-  return '{\n  "rules": [\n' + rules.map(r => '    ' + JSON.stringify(r)).join(',\n') + '\n  ]\n}\n';
+export function lockRules(hosts) {
+  return {
+    rules: hosts.toSorted().flatMap(host => LOCKED_DIRS.map(dir => ({
+      id: `${host}-${dir}`,
+      enabled: true,
+      prefix: `${host}/${dir}/`,
+      condition: { type: 'Indefinite' },
+    }))),
+  };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const config = JSON.parse(fs.readFileSync(path.join(CONFIG_DIR, 'hosts.json'), 'utf8'));
-  const output = render(config);
-  if (process.argv.includes('--check')) {
-    const current = fs.existsSync(OUTPUT) ? fs.readFileSync(OUTPUT, 'utf8') : '';
-    if (current !== output) {
-      console.error('config/lock-rules.json is out of date. Run `npm run lock-rules` in cloudflare/ and commit the result.');
-      process.exit(1);
-    }
-    console.log('config/lock-rules.json is up to date.');
-  } else {
-    fs.writeFileSync(OUTPUT, output);
-    console.log(`Wrote config/lock-rules.json (${JSON.parse(output).rules.length} rules)`);
+  const output = process.argv[2];
+  if (!output) {
+    console.error('Usage: node tools/lock-rules.js <file>');
+    process.exit(1);
   }
+  const standards = new URL('../config/standards.json', import.meta.url);
+  const rules = lockRules(JSON.parse(fs.readFileSync(standards, 'utf8')));
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  fs.writeFileSync(output, JSON.stringify(rules, null, 2) + '\n');
+  console.log(`Wrote ${output} (${rules.rules.length} rules)`);
 }

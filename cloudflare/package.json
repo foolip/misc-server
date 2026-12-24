@@ -2,16 +2,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "convert": "node tools/nginx-to-json.js && node tools/lock-rules.js",
-    "check-config": "node tools/nginx-to-json.js --check && node tools/lock-rules.js --check",
     "test": "node --test \"test/**/*.test.js\"",
     "build": "wrangler deploy --dry-run --outdir dist",
     "deploy": "wrangler deploy",
     "dev": "wrangler dev --infer-origin-from-routes=false",
     "local:seed": "node tools/try-local.js seed",
     "local:compare": "node tools/try-local.js compare",
-    "lock-rules": "node tools/lock-rules.js",
-    "lock-rules:apply": "wrangler r2 bucket lock set whatwg-sites --file config/lock-rules.json"
+    "lock-rules:apply": "node tools/lock-rules.js dist/lock-rules.json && wrangler r2 bucket lock set whatwg-sites --file dist/lock-rules.json"
   },
   "devDependencies": {
     "wrangler": "4.176.2"

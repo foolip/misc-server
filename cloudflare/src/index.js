@@ -1,12 +1,12 @@
-// Cloudflare Worker entry point for the marquee hosts. See ../README.md.
+// Cloudflare Worker entry point for the standards' sites. See ../README.md.
 
-import config from '../config/hosts.json' with { type: 'json' };
+import hosts from '../config/standards.json' with { type: 'json' };
 import { handle } from './handler.js';
 
 export default {
   async fetch(request, env, ctx) {
     return handle(request, {
-      config,
+      hosts,
       bucket: env.BUCKET,
       listingCache: await caches.open('listings'),
       responseCache: await caches.open('responses'),

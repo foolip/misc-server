@@ -1,93 +1,72 @@
-# marquee on Cloudflare
+# The standards on Cloudflare
 
-This directory replaces the "marquee" nginx droplet (`debian/marquee/`) with a
-Cloudflare Worker in front of one R2 bucket. See
+This directory serves the WHATWG standards' sites from a Cloudflare Worker in
+front of one R2 bucket, replacing the "marquee" nginx droplet
+(`debian/marquee/`) one standard at a time. See
 [whatwg/misc-server#107](https://github.com/whatwg/misc-server/issues/107).
 
-This is phase 1 of the migration (see [Migration plan](#migration-plan)). No
-host is served by the Worker yet.
+The standards it serves are listed in `config/standards.json`, which starts
+with fullscreen.spec.whatwg.org and grows as standards move over. Everything
+else (whatwg.org, html.spec.whatwg.org's redirects, the other sites) stays on
+marquee for now; it will need more than the one behavior described here.
 
 ## Architecture
 
 ```
-            ┌──────────────────────────── Cloudflare ─────────────────────────────┐
- browser ──▶│ Always Use HTTPS ─▶ Worker whatwg-sites ───▶ R2 bucket whatwg-sites │
-            │  (TLS, compression)  (src/, hosts.json)                             │
-            └─────────────────────────────────────────────────────────────────────┘
+            ┌──────────────────────────── Cloudflare ────────────────────────────┐
+ browser ──▶│ Always Use HTTPS ─▶ Worker whatwg-sites ──▶ R2 bucket whatwg-sites │
+            │  (TLS, compression)       (src/)                                    │
+            └────────────────────────────────────────────────────────────────────┘
 ```
 
-- **One Worker**, `whatwg-sites` (the same name as the bucket), serves all 53 hosts in `debian/marquee/DOMAINS`.
-  17 of them only redirect; the other 32 serve files.
-- **One R2 bucket, `whatwg-sites`** (binding `BUCKET`), holds every host's
+- **One Worker**, `whatwg-sites` (the same name as the bucket), serves the
+  hosts in `config/standards.json`, all the same way. Any other host gets
+  `421`.
+- **One R2 bucket, `whatwg-sites`** (binding `BUCKET`), holds each site's
   files at `<host>/<path>`, mirroring marquee's `/var/www/<host>/<path>`:
   ```
-  whatwg.org/index.html
-  whatwg.org/404
-  dom.spec.whatwg.org/index.html
-  dom.spec.whatwg.org/commit-snapshots/<sha>/index.html
-  dom.spec.whatwg.org/review-drafts/2024-06/index.html
-  html.spec.whatwg.org/multipage/parsing.html
-  forums.whatwg.org/bb3/viewtopic.php__f=3&p=8538
+  fullscreen.spec.whatwg.org/index.html
+  fullscreen.spec.whatwg.org/commit-snapshots/<sha>/index.html
+  fullscreen.spec.whatwg.org/review-drafts/2024-06/index.html
   ```
-  The redirect-only hosts have no objects. R2 has no directories: a directory
-  exists if any key starts with `<host>/<dir>/`.
-- **Snapshots are write-once.** `config/lock-rules.json` has an R2
+  R2 has no directories: a directory exists if any key starts with
+  `<host>/<dir>/`. Deploys write it with whatwg/deploy (see
+  [Deploys](#deploys-phase-3)).
+- **Snapshots are write-once**: R2
   [bucket lock](https://developers.cloudflare.com/r2/buckets/bucket-locks/)
-  rule with indefinite retention for `<host>/commit-snapshots/` and
-  `<host>/review-drafts/` of every host that serves files (72 rules; the limit
-  is 1,000). Locked objects can't be overwritten or deleted. R2 can't lock
-  individual objects, only prefixes, which is why there is one rule per host.
-  See [Snapshot lock rules](#snapshot-lock-rules).
-- **`config/hosts.json`** describes each host: redirects, `location` blocks,
-  content types, error pages and headers. It is generated from the nginx
-  config by `tools/nginx-to-json.js`.
+  rules with indefinite retention for each listed host's `commit-snapshots/`
+  and `review-drafts/`. See [Snapshot lock rules](#snapshot-lock-rules).
 
 Files:
 
 | Path | What |
 | --- | --- |
+| `config/standards.json` | The standards the Worker serves |
 | `wrangler.jsonc` | Worker config: R2 binding and routes |
-| `src/index.js` | Worker entry point; passes the bucket and cache to the handler |
-| `src/handler.js` | Request handling (redirects, files, error pages, headers) |
-| `src/locations.js` | nginx `location` matching |
+| `src/index.js` | Worker entry point; passes the list, bucket and caches to the handler |
+| `src/handler.js` | Request handling: files, listings, errors, headers, caching |
+| `src/types.js` | Content types |
 | `src/path.js` | URI decoding/normalization, extensions, escaping |
 | `src/listing.js` | fancyindex-style directory listings |
-| `tools/nginx-to-json.js` | nginx → `config/hosts.json` converter |
-| `config/hosts.json` | Generated config (committed) |
-| `tools/lock-rules.js` | `config/hosts.json` → `config/lock-rules.json` |
-| `config/lock-rules.json` | Generated R2 lock rules for snapshots (committed) |
+| `tools/lock-rules.js` | The lock rules for the listed hosts |
 | `tools/try-local.js` | Seed local R2 from production and compare (see below) |
-| `vendor/mime.types` | The `mime.types` marquee uses (see below) |
 | `test/*.test.js` | Unit tests and the offline replay of `../test/` |
 
-The handler takes the bucket and cache as arguments, so all of it runs under
-Node in tests with in-memory fakes.
+The handler takes the list, bucket and caches as arguments, so all of it runs
+under Node in tests with in-memory fakes.
 
 ### Request handling
 
-The Worker reproduces what nginx does on marquee:
+The Worker serves the standards the way marquee's nginx does:
 
-1. **Host.** From the request URL, that is the `Host` header. An unknown host
-   gets `421`.
-2. **Server-level `return`** (the redirect-only hosts) runs before anything
-   else, for any method. `$request_uri` and `$1`–`$9` are substituted
-   (non-participating captures are empty), and relative targets are made
-   absolute with the request's host, like nginx's `absolute_redirect on`.
-3. **Path.** Percent-decoded (`%2F` counts as `/`), slashes merged, dot
+1. **Host.** From the request URL, that is the `Host` header. A host not in
+   `config/standards.json` gets `421`.
+2. **Path.** Percent-decoded (`%2F` counts as `/`), slashes merged, dot
    segments resolved. Invalid escapes and `..` above the root get `400`.
-4. **Location matching**, exactly as nginx does it: `=` exact match; else the
-   longest prefix, which wins if it's `^~`; else the first matching regex
-   (`~`, `~*`) in config order; else the longest prefix. `whatwg.conf` is
-   included at the top of each server block, so its locations (including
-   `~* \.js$`) come before each site's own regexes.
-5. **Location `return`**: redirect, or for `return 410;` and similar, the
-   error handling in step 9.
-6. Methods other than GET and HEAD get `405`.
-7. **Files.** The R2 key is `<host><path>`. The query string is ignored,
-   except on forums.whatwg.org (below).
-   - A path ending in `/` tries the `index` files (default `index.html`) as an
-     internal redirect, which goes through location matching again, as in
-     nginx. With no index file, `fancyindex on` gives a directory listing.
+3. Methods other than GET and HEAD get `405`.
+4. **Files.** The R2 key is `<host><path>`; the query string is ignored.
+   - A path ending in `/` serves its `index.html`, or else a directory
+     listing.
    - A path without a trailing slash that has no object but has objects under
      `path/` gets `301` to `path/`, keeping the query string. To avoid R2 list
      calls (Class A, 12.5 times the price of a read), this first checks for
@@ -97,26 +76,20 @@ The Worker reproduces what nginx does on marquee:
    - `bucket.get(key, { onlyIf: request.headers, range: request.headers })`
      gives `304`, `412` and `206` responses. Unsatisfiable ranges get `416`.
    - HEAD gets the same headers and no body.
-8. **Content-Type.** The lowercased extension of the last path segment is
-   looked up in the `types` in effect, then `default_type`: location overrides
-   server overrides http level (`application/octet-stream`). `charset utf-8`
-   appends `; charset=utf-8` only to nginx's default `charset_types`
-   (`text/html`, `text/xml`, `text/plain`, `text/vnd.wap.wml`,
-   `application/javascript`, `application/rss+xml`) and never to a type that
-   already has parameters. The R2 object's own content type is ignored.
-9. **Errors.** If the location has an `error_page` for the status (html.spec
-   `404 /404.html`; whatwg.org `404 /404` and `410 /410`; lists `404 /404`),
-   that URI is served through the normal pipeline with the original status,
-   once (no recursion, like `recursive_error_pages off`). Otherwise an
-   nginx-style default page.
-10. **Headers.** Every response, errors included, gets
-    `Access-Control-Allow-Origin: *`,
-    `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`
-    and `X-Content-Type-Options: nosniff`. `cache.conf` is applied: content
-    types matching `font` or `image/` get `Cache-Control: max-age=604800` and
-    `Expires`, for statuses 200, 201, 204, 206, 301, 302, 303, 304, 307 and
-    308 only. html.spec.whatwg.org/print.pdf also gets
-    `Content-Disposition: inline; filename=html-standard.pdf`.
+5. **Content-Type** comes from the lowercased extension of the last path
+   segment (`src/types.js`: the types marquee uses, Debian's nginx
+   `mime.types` plus whatwg.conf's), else `application/octet-stream`; `.js`
+   is always `text/javascript; charset=utf-8`. `text/html`, `text/xml`,
+   `text/plain`, `text/vnd.wap.wml`, `application/javascript` and
+   `application/rss+xml` get `; charset=utf-8`. The R2 object's own content
+   type is ignored.
+6. **Errors** get an nginx-style default page.
+7. **Headers.** Every response, errors included, gets
+   `Access-Control-Allow-Origin: *`,
+   `Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`
+   and `X-Content-Type-Options: nosniff`. Fonts and images get
+   `Cache-Control: max-age=604800` and `Expires`, for statuses 200, 201, 204,
+   206, 301, 302, 303, 304, 307 and 308 only.
 
 ### Response cache
 
@@ -138,12 +111,6 @@ region) for every request:
 - Rendered directory listings have a separate cache (`listings`, 5 minutes),
   so a listing can be up to about 6 minutes old.
 
-**forums.whatwg.org** has three special things, which the converter recognizes
-exactly: `location / { index index.php; }`, `location = / { return 301 /bb3/; }`,
-and `location ~ \.php` with an `if` that strips a trailing `&?sid=[a-z0-9]*`
-from the query with a permanent redirect (feature `strip-sid` in hosts.json),
-followed by `try_files "${uri}__${args}" $uri =404`.
-
 **Directory listings** imitate `fancyindex` with
 `fancyindex_css_href https://resources.whatwg.org/nginx-fancyindex-whatwg.css`
 and `fancyindex_exact_size off`: directories first, dotfiles hidden, sort by
@@ -152,64 +119,13 @@ name by default, `/commit-snapshots` by date (newest first) and
 dates come from `customMetadata.mtime` (where rclone stores the original
 mtime), falling back to `uploaded`. A subdirectory's date is the newest date
 of anything in it, so a listing lists every object under its prefix (paginated,
-at most `MAX_LIST_CALLS` = 200 calls of 1000 objects). The rendered page is
-cached with the Cache API for 5 minutes.
-
-## nginx is the source of truth (until cutover)
-
-While marquee is live, `debian/marquee/` is the source of truth. After changing
-any of these:
-
-- `debian/marquee/DOMAINS`
-- `debian/marquee/nginx/sites/*.conf`
-- `debian/marquee/nginx/conf/whatwg.conf`, `whatwg-headers.conf`, `cache.conf`
-
-run
-
-```sh
-cd cloudflare
-npm run convert   # writes config/hosts.json and config/lock-rules.json
-```
-
-and commit the updated files. CI (`.github/workflows/cloudflare.yml`) runs
-`npm run check-config` and fails if either is out of date.
-
-The converter fails on any directive it doesn't know, so a config change that
-the Worker can't reproduce is caught in CI rather than in production. It
-ignores `listen`, `ssl_*` and `gzip*`, which Cloudflare handles.
-`nginx/conf/http.conf` (port 80 and ACME challenges) is not converted:
-Cloudflare's "Always Use HTTPS" replaces it, and certbot, dhparam and fdupes
-aren't needed.
-
-**After cutover**, delete `debian/marquee/`, `tools/nginx-to-json.js`,
-`vendor/mime.types` and the converter tests, and edit `config/hosts.json`
-directly. Keep `tools/lock-rules.js` and its check, generating the rules from
-`hosts.json`.
-
-### `vendor/mime.types`
-
-marquee runs Debian's nginx 1.18 package, which installs `/etc/nginx/mime.types`
-from Debian's own packaging (`debian/conf/mime.types`), not upstream's
-`conf/mime.types`. They differ: Debian's maps `.woff` to `application/font-woff`
-(which production serves; see `test/content-type.mjs`) and has no `woff2`
-entry, while upstream nginx has used `font/woff` since 1.15.x, including
-`release-1.18.0`.
-
-The vendored file was extracted from
-`http://archive.ubuntu.com/ubuntu/pool/main/n/nginx/nginx-common_1.18.0-6ubuntu14_all.deb`
-(SHA-256 `1237fe9680d22fe95adc0983d82ebfe08fad637797ef19fc35d4cb6867658e5d`),
-Ubuntu jammy's package based on Debian's `1.18.0-6`, because deb.debian.org and
-salsa.debian.org aren't reachable from the environment this was built in.
-Ubuntu focal's `nginx-common_1.18.0-0ubuntu1.7` ships an identical file.
-Debian bullseye's `1.18.0-6.1` is expected to be the same but was not checked
-directly; comparing with `/etc/nginx/mime.types` on marquee would settle it.
+at most `MAX_LIST_CALLS` = 200 calls of 1000 objects).
 
 ## Tests
 
 ```sh
 cd cloudflare
 npm test             # node --test: unit tests + offline replay
-npm run check-config # hosts.json up to date?
 npm run build        # bundle with wrangler (dry run; needs npm ci)
 ```
 
@@ -220,15 +136,12 @@ run `npm ci` first.
 
 **Offline replay.** `test/replay.test.js` runs the production test suite
 (`../test/{redirects,content-type,caching,cors,hsts,x-headers}.mjs`) against
-the Worker without a network. It defines mocha's `describe`/`specify` on top of
-`node:test` and replaces global `fetch` with a call into the Worker. The bucket
-is a fake in which every key exists, except keys with a path segment named
-`foo` (the 404 cases). Tests of `http:` URLs (handled by "Always Use HTTPS") and
-of hosts marquee doesn't serve (blog, wiki, participate, build) are skipped, as
-is `certs.mjs`. `../test/` is unchanged.
-
-Result at the time of writing: 315 pass, 0 fail, 99 skipped (90 `http:`,
-9 for other hosts).
+the Worker without a network, for the listed hosts. It defines mocha's
+`describe`/`specify` on top of `node:test` and replaces global `fetch` with a
+call into the Worker. The bucket is a fake in which every key exists, except
+keys with a path segment named `foo` (the 404 cases). Tests of `http:` URLs
+(handled by "Always Use HTTPS") and of other hosts are skipped. The suite has
+no fullscreen.spec.whatwg.org tests yet, so for now everything is skipped.
 
 ## Trying it locally
 
@@ -239,22 +152,19 @@ sample of production and compares the two:
 ```sh
 cd cloudflare
 npm ci                 # install wrangler
-npm run local:seed     # copy ~180 production files into local R2 (.wrangler/state)
+npm run local:seed     # copy a sample of production into local R2 (.wrangler/state)
 npm run dev            # wrangler dev, on http://localhost:8787
 # in another terminal:
-npm run local:compare  # request ~600 URLs from production and locally, diff them
-curl -i -H 'Host: dom.spec.whatwg.org' http://localhost:8787/commit-snapshots/
+npm run local:compare  # request the same URLs from production and locally, diff them
+curl -i -H 'Host: fullscreen.spec.whatwg.org' http://localhost:8787/commit-snapshots/
 ```
 
-The sample is every `https:` URL in `../test/*.mjs` for a host the Worker
-serves, the error pages, print.pdf, forums.whatwg.org/bb3/, and the three
-newest commit snapshots and review drafts of dom and url. `local:compare` also
-requests each URL with `/foo` appended, and compares the status and the
-`Location`, `Content-Type`, `Cache-Control`, `Content-Disposition`, CORS, HSTS
-and nosniff headers. Expect print.pdf to differ (see
-[Differences from nginx](#differences-from-nginx)), and anything not in the
-sample to be `404` locally. Local R2 has no rclone mtimes, so listing dates are
-seeding times.
+The sample is every `https:` URL in `../test/*.mjs` for a listed host, each
+listed host's front page, and its three newest commit snapshots and review
+drafts. `local:compare` also requests each URL with `/foo` appended, and
+compares the status and the `Location`, `Content-Type`, `Cache-Control`,
+CORS, HSTS and nosniff headers. Expect anything not in the sample to be `404`
+locally. Local R2 has no rclone mtimes, so listing dates are seeding times.
 
 ## Deploying
 
@@ -277,8 +187,8 @@ One-time setup (phase 2/4):
    - Production branch: `main`. Non-production branch builds: **off**, so
      nothing but `main` is ever built with the account's settings.
    - Root directory: `cloudflare`. Build watch paths: `cloudflare/*`.
-   - Build command: `npm ci && npm run check-config && npm test`, so a failing
-     test stops the deploy. Deploy command: `npx wrangler deploy`.
+   - Build command: `npm ci && npm test`, so a failing test stops the
+     deploy. Deploy command: `npx wrangler deploy`.
 4. Set up [whatwg/deploy](https://github.com/whatwg/deploy), whose `sts`
    Worker gives deploys their upload credentials, the same way.
 
@@ -292,31 +202,34 @@ npm run deploy
 The production Worker has `workers_dev: false` and starts with **no routes**,
 so deploying it serves nothing until hosts are added.
 
-## Cutover (phase 5)
+## Moving a standard over (phase 5)
 
-Hosts move one at a time, as Worker
-[Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
-Do html.spec.whatwg.org last.
+Standards move one at a time, as Worker
+[Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/),
+once the whatwg.org zone is on Cloudflare (phase 4).
 
-For each host:
+For each standard:
 
-1. Make sure R2 has the host's files and that deploys are writing to both
-   marquee and R2 (phase 3).
-2. Test it locally with `npm run dev` and `curl -H 'Host: <host>'
+1. Add its host to `config/standards.json`, and once that's merged, apply the
+   lock rules (`npm run lock-rules:apply`), so its snapshots are write-once.
+2. Copy its files from marquee into R2 (rclone, keeping mtimes) and make sure
+   its deploys write to R2 as well as marquee (phase 3).
+3. Test it locally with `npm run dev` and `curl -H 'Host: <host>'
    http://localhost:8787/…`. To read the real bucket instead of local R2,
    add `"remote": true` to the R2 binding in `wrangler.jsonc` while testing
    (not tried yet).
-3. Add the host to `routes` in `wrangler.jsonc`:
+4. Add the host to `routes` in `wrangler.jsonc` (a test checks that every
+   route is listed):
    ```jsonc
    "routes": [
-     { "pattern": "dom.spec.whatwg.org", "custom_domain": true }
+     { "pattern": "fullscreen.spec.whatwg.org", "custom_domain": true }
    ]
    ```
    and deploy. Cloudflare creates the DNS record and certificate for a Custom
    Domain, replacing the DNS-only record that points at marquee. (If a DNS
    record for the host already exists, Cloudflare may ask for it to be deleted
    first.)
-4. Run `npm test` in `../test/` against production.
+5. Run `npm test` in `../test/` against production.
 
 **Rollback:** remove the entry from `routes` and deploy (or detach the Custom
 Domain in the dashboard), then restore the DNS-only A/AAAA record pointing at
@@ -376,11 +289,11 @@ for the details, the security checks and its setup.
 Every site is synced with deletes: what the build no longer produces is
 removed from R2, as whatwg.org's and html's rsync already do on marquee. The
 standards' rsync never deleted, so their directories on marquee may hold
-files their builds no longer produce, which the bulk copy brings along and
-their first R2 deploy deletes (see the rollout). Only new and changed files
+files their builds no longer produce, which the copy from marquee brings
+along and their first R2 deploy deletes (see the rollout). Only new and changed files
 are uploaded: `upload.sh` compares each file's MD5 with R2's ETag, which is
-the MD5 for objects uploaded in one part (rclone's bulk copy included, below
-its 200 MiB multipart cutoff).
+the MD5 for objects uploaded in one part (rclone's copy from marquee
+included, below its 200 MiB multipart cutoff).
 
 By hand, `upload.sh` from whatwg/deploy only needs an R2 API token in the
 standard AWS variables:
@@ -404,8 +317,7 @@ those directories another way (e.g. `aws s3 sync`), which can try to overwrite.
 **Listing dates.** Directory listings use `customMetadata.mtime`, which
 `upload.sh` doesn't set, so a file's date is when it was last uploaded: when
 it last changed, since unchanged files aren't uploaded again, or its original
-mtime from the bulk copy from marquee with rclone in phase 2, if it hasn't
-changed since. For commit snapshots, upload time and build time are nearly
+mtime from the copy from marquee with rclone, if it hasn't changed since. For commit snapshots, upload time and build time are nearly
 the same.
 
 ### Rollout
@@ -428,12 +340,11 @@ refuses or can't be reached, so:
 3. whatwg/deploy exists, with `main` protected and only the organization's
    admins with write access, and the `sts` Worker is deployed from it with
    Workers Builds.
-4. Bulk-copy marquee into the bucket, then check what the first deploys would
-   delete: for each standard, `upload.sh --delete --dry-run` of its latest
-   build against the bucket. Anything
-   worth keeping is better as a redirect in `config/hosts.json` than as a
-   file no build produces.
-5. Merge the workflow changes, in any order: none depends on another.
+4. For each standard, as it moves over (see
+   [Moving a standard over](#moving-a-standard-over-phase-5)): copy its files
+   from marquee into the bucket, check what its first deploy would delete
+   with `upload.sh --delete --dry-run` of its latest build, and merge its
+   workflow change.
 
 Repositories that deploy to marquee today (from a code search for
 `MARQUEE_DEPLOY_KEY` in whatwg):
@@ -447,16 +358,8 @@ whatwg/storage whatwg/streams whatwg/testutils whatwg/url whatwg/urlpattern
 whatwg/webidl whatwg/websockets whatwg/xhr
 ```
 
-Directories on marquee without a deploying repository, to copy once in phase 2:
-books.idea, figures.idea, and whatever the inventory finds.
-
-bluetooth, hid, serial and usb are standards whose sites weren't served by
-marquee, though hid and serial deploy there and bluetooth and usb have
-directories. They now have site configs and are in `debian/marquee/DOMAINS`,
-so the Worker serves them too (lock rules included). They need DNS records
-before marquee's certbot or a cutover can use them, and aren't in
-`../test/certs.mjs` until then. nfc is in whatwg/sg's `db.json` but has no
-repository, so nothing deploys it.
+Directories on marquee without a deploying repository, to copy once when
+their sites move: books.idea, figures.idea, and whatever the inventory finds.
 
 ### Phase 6
 
@@ -469,25 +372,22 @@ R2-related is on resources.whatwg.org, so nothing there needs removing.
 
 ## Snapshot lock rules
 
-`npm run lock-rules` (also run by `npm run convert`) writes
-`config/lock-rules.json` from `config/hosts.json`: two rules per host that
-serves files, for example
+`tools/lock-rules.js` makes two rules per host in `config/standards.json`,
+for example
 
 ```json
-{"id":"dom.spec.whatwg.org-commit-snapshots","enabled":true,"prefix":"dom.spec.whatwg.org/commit-snapshots/","condition":{"type":"Indefinite"}}
+{"id":"fullscreen.spec.whatwg.org-commit-snapshots","enabled":true,"prefix":"fullscreen.spec.whatwg.org/commit-snapshots/","condition":{"type":"Indefinite"}}
 ```
 
-CI checks that the file is up to date, so adding a host to `DOMAINS` (or, after
-cutover, to `hosts.json`) without regenerating the rules fails CI. Apply them
-with
+R2 can't lock individual objects, only literal prefixes, which is why each
+host needs its own (the limit is 1,000 rules). Apply them with
 
 ```sh
-npm run lock-rules:apply   # wrangler r2 bucket lock set whatwg-sites --file config/lock-rules.json
+npm run lock-rules:apply   # writes dist/lock-rules.json, then wrangler r2 bucket lock set
 ```
 
-which replaces all lock rules on the bucket, so the committed file is the
-complete set. Run it whenever the file changes, before deploying snapshots for
-a new host.
+which replaces all lock rules on the bucket with the ones for the listed
+hosts. Run it whenever the list changes.
 
 Things to know about the locks:
 
@@ -504,45 +404,39 @@ Things to know about the locks:
 
 Intentional or unavoidable differences:
 
-1. **print.pdf keeps the standard headers.** In nginx, an `add_header` in a
-   location drops all inherited `add_header`s, so production serves
-   html.spec.whatwg.org/print.pdf without CORS, HSTS or nosniff. The Worker
-   adds the location's `Content-Disposition` on top of the standard headers.
-2. **HTTP → HTTPS** is done by Cloudflare's "Always Use HTTPS", not by the
+1. **HTTP → HTTPS** is done by Cloudflare's "Always Use HTTPS", not by the
    Worker. TLS, HTTP/2/3 and compression are Cloudflare's, so TLS versions,
    ciphers and `Content-Encoding` differ.
-3. **ETag** is R2's (an MD5 or multipart hash), not nginx's `"mtime-size"`.
+2. **ETag** is R2's (an MD5 or multipart hash), not nginx's `"mtime-size"`.
    Every ETag changes once at cutover.
-4. **Last-Modified** is the rclone mtime (else the upload time). R2 evaluates
+3. **Last-Modified** is the rclone mtime (else the upload time). R2 evaluates
    `If-Modified-Since` against the upload time, so a request with only
    `If-Modified-Since` usually gets `200` rather than `304`. `If-None-Match`
    works normally, and browsers send both.
-5. **Multiple ranges** (`Range: bytes=0-1,5-6`) get the whole object with
+4. **Multiple ranges** (`Range: bytes=0-1,5-6`) get the whole object with
    `200` instead of `multipart/byteranges`.
-6. **Directory listings** imitate fancyindex's markup, not byte for byte.
+5. **Directory listings** imitate fancyindex's markup, not byte for byte.
    Directory dates are the newest date of anything inside (nginx shows the
    directory's mtime). Listings are cached for 5 minutes. A directory with
    more than 200,000 objects below it shows `-` for the dates of
    subdirectories past that point; they sort as oldest. Empty directories don't exist in R2, so they are `404`
    instead of an empty listing.
-7. **Location headers and `$request_uri`.** `$request_uri` comes from the URL
-   as Workers parsed it, which has dot segments resolved and some characters
-   percent-encoded, where nginx uses the raw request line. Location values
-   with spaces or non-ASCII are percent-encoded; nginx sends raw bytes.
-8. **Directories with a period in their name** and no index file are `404`
+6. **Location headers** of directory redirects come from the URL as Workers
+   parsed it, with characters outside visible ASCII percent-encoded; nginx
+   sends raw bytes.
+7. **Directories with a period in their name** and no index file are `404`
    when requested without the trailing slash, instead of a `301` (see
    [Request handling](#request-handling)). No such directory exists on
    marquee.
-9. **Paths with invalid UTF-8** (after decoding) can't name an R2 key, so they
+8. **Paths with invalid UTF-8** (after decoding) can't name an R2 key, so they
    get `404`. nginx could serve such file names from disk.
-10. **Methods.** nginx answers a POST to a missing file with `404` and to an
-   existing one with `405`; the Worker answers `405` either way. Redirects
-   apply to every method in both.
-11. **Default error pages** end with `nginx` instead of `nginx/1.18.0`, and
+9. **Methods.** nginx answers a POST to a missing file with `404` and to an
+   existing one with `405`; the Worker answers `405` either way.
+10. **Default error pages** end with `nginx` instead of `nginx/1.18.0`, and
     there is no `Server: nginx` header (Cloudflare sends `Server: cloudflare`).
-12. **Unknown hosts** get `421`. With Custom Domains, only configured hosts
+11. **Unknown hosts** get `421`. With Custom Domains, only configured hosts
     reach the Worker.
-13. **Deploys take up to a minute to show up.** Responses are cached for 60
+12. **Deploys take up to a minute to show up.** Responses are cached for 60
     seconds per Cloudflare location (see [Response cache](#response-cache)),
     so a changed file can be served stale for that long; nginx serves the new
     file immediately. Browsers see the same `Cache-Control` as from nginx.
@@ -552,14 +446,16 @@ Intentional or unavoidable differences:
 - **Phase 0:** inventory marquee (logical size with hard links counted, file
   counts, traffic).
 - **Phase 1 (this directory):** the Worker.
-- **Phase 2:** create the bucket and apply `config/lock-rules.json` so
-  snapshots are write-once. Bulk-copy with rclone, keeping mtimes. Check how
-  rclone should treat symlinks and hard links on marquee.
+- **Phase 2:** create the bucket and apply the lock rules
+  (`npm run lock-rules:apply`) so snapshots are write-once.
 - **Phase 3:** deploys write to both marquee and R2.
 - **Phase 4:** move the whatwg.org DNS zone from DigitalOcean to Cloudflare
   with DNS-only records. Then move `sts` from `sts.whatwg.workers.dev` to
   `sts.whatwg.org` (see whatwg/deploy).
-- **Phase 5:** cut over one host at a time, html.spec last.
+- **Phase 5:** move standards over one at a time (see
+  [Moving a standard over](#moving-a-standard-over-phase-5)), copying each one's
+  files from marquee with rclone, keeping mtimes. The other sites follow
+  later, with what they need beyond the standard behavior.
 - **Phase 6:** decommission marquee (see [Phase 6](#phase-6)).
 
 ## Open questions
@@ -580,8 +476,6 @@ Intentional or unavoidable differences:
 - Whether R2 lock rules accept these rule IDs (host name plus directory, up
   to 46 characters) and whether `wrangler dev`'s local R2 enforces locks
   (probably not, so locks can only be tested on the real account).
-- Whether Debian bullseye's `mime.types` is identical to the vendored one
-  (see above).
 - Backups (deferred). R2 has no object versioning or replication, so an
   overwritten or deleted object is gone, and lock rules only protect
   snapshots. The plan: a copy outside Cloudflare, so that losing the account

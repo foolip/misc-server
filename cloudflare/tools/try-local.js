@@ -7,7 +7,7 @@
 //   npm run local:compare   # request the same URLs from both and diff
 //
 // The sample is every https: URL in ../test/*.mjs on a host the Worker
-// serves, the error pages, and a few commit snapshots and review drafts.
+// serves, each host's front page, and a few commit snapshots and review drafts.
 // Local R2 lives in .wrangler/state (wrangler's default).
 
 import fs from 'node:fs';
@@ -16,7 +16,7 @@ import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import config from '../config/hosts.json' with { type: 'json' };
+import hosts from '../config/standards.json' with { type: 'json' };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLOUDFLARE_DIR = path.resolve(HERE, '..');
@@ -27,22 +27,12 @@ const WRANGLER = ['--no', 'wrangler'];
 const LOCAL = process.env.LOCAL_URL ?? 'http://localhost:8787';
 const TEST_FILES = ['redirects', 'content-type', 'caching', 'cors', 'hsts', 'x-headers'];
 
-const EXTRA_URLS = [
-  'https://whatwg.org/404',
-  'https://whatwg.org/410',
-  'https://lists.whatwg.org/404',
-  'https://html.spec.whatwg.org/404.html',
-  'https://html.spec.whatwg.org/print.pdf',
-  'https://forums.whatwg.org/bb3/',
-  'https://forums.whatwg.org/bb3/index.php',
-];
-
-// Spec hosts whose newest snapshots/drafts get copied, for listings.
-const SNAPSHOT_HOSTS = ['dom.spec.whatwg.org', 'url.spec.whatwg.org'];
+// Hosts whose newest snapshots/drafts get copied, for listings.
+const SNAPSHOT_HOSTS = hosts;
 const SNAPSHOTS_PER_DIR = 3;
 
 function served(url) {
-  return url.protocol === 'https:' && url.hostname in config.hosts;
+  return url.protocol === 'https:' && hosts.includes(url.hostname);
 }
 
 function testUrls() {
@@ -98,7 +88,7 @@ async function snapshotUrls() {
 
 async function seed() {
   fs.mkdirSync(SEED_DIR, { recursive: true });
-  const urls = [...testUrls(), ...EXTRA_URLS.map(u => new URL(u)), ...await snapshotUrls()];
+  const urls = [...testUrls(), ...hosts.map(host => new URL(`https://${host}/`)), ...await snapshotUrls()];
   const entries = { 'whatwg-sites': [] };
   const seen = new Set();
   await pool(urls, 8, async url => {
@@ -170,7 +160,7 @@ async function compare() {
     console.error(`Nothing is listening on ${LOCAL}. Start it with: npm run dev`);
     process.exit(1);
   }
-  const base = [...testUrls(), ...EXTRA_URLS.map(u => new URL(u))];
+  const base = [...testUrls(), ...hosts.map(host => new URL(`https://${host}/`))];
   const urls = [...new Map([...base, ...base.map(withFoo)].map(u => [u.href, u])).values()];
   let same = 0;
   const diffs = [];
