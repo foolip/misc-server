@@ -8,3 +8,7 @@ updates:
   directory: /cloudflare
   schedule:
     interval: monthly
+  # Only versions that have been public for a week, by which time a
+  # compromised release has usually been caught: wrangler deploys the Worker.
+  cooldown:
+    default-days: 7
