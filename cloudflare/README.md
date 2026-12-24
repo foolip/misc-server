@@ -199,8 +199,14 @@ npm ci   # once, installs wrangler
 npm run deploy
 ```
 
-The production Worker has `workers_dev: false` and starts with **no routes**,
-so deploying it serves nothing until hosts are added.
+The production Worker has `workers_dev: false`, and its `routes` in
+`wrangler.jsonc` are its complete set of Custom Domains: wrangler replaces the
+Worker's Custom Domains with them on every deploy (`override_scope`), so
+don't add any in the dashboard. Without a terminal, as in Workers Builds, it
+also replaces a host's existing DNS record without asking, so merging a new
+route is that host's cutover. A Custom Domain needs the whatwg.org zone on
+Cloudflare (phase 4); until then, deploys can't create
+fullscreen.spec.whatwg.org's.
 
 ## Moving a standard over (phase 5)
 
